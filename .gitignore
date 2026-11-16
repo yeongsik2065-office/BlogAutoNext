@@ -1,0 +1,13 @@
+node_modules/
+.idea/
+dist/
+runtime/
+backups/
+real-tests/
+.test-tmp/
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+*.log

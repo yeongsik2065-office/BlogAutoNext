@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlogAuto Next</title><link rel="stylesheet" href="app.css"></head>
+<body>
+<header><a class="brand" href="app.html"><span class="logo">B</span><span>BlogAuto <b>Next</b><small>내 블로그의 작업 공간</small></span></a><button id="wide" class="icon" title="넓은 화면으로 열기" aria-label="넓은 화면으로 열기">↗</button></header>
+<div class="connection"><span id="engine-dot" class="dot"></span><span id="engine-status">실행 도우미 연결 중</span><button id="reconnect" class="link">다시 연결</button></div>
+<nav aria-label="메뉴"><button data-tab="write" class="selected">작성</button><button data-tab="jobs">작업 <span id="job-count">0</span></button><button data-tab="settings">설정</button></nav>
+<main>
+<section id="setup" class="card notice" hidden><h2>처음 한 번, 실행 도우미를 설치하세요</h2><p>확장 화면에서 글 생성·이미지·작업 예약을 관리하려면 PC 실행 도우미가 필요합니다. 설치 후에는 확장이 자동으로 연결합니다.</p><ol><li>배포 폴더의 <b>설치.cmd</b> 실행</li><li>이 확장 화면에서 <b>다시 연결</b></li></ol><button id="help">설치 안내 열기</button><p class="muted" id="setup-error"></p></section>
+<section data-page="write">
+<div class="section-title"><h1>새 글 작성</h1><span class="eyebrow">MAKE IT YOURS</span></div>
+<div class="card">
+<label>블로그<select id="write-account"><option value="">설정에서 블로그를 추가하세요</option></select></label>
+<div id="account-status" class="muted">블로그를 선택하세요.</div><div class="row"><button id="bind-current">이 Chrome과 연결</button><button id="login-check">로그인 확인</button></div>
+<hr><button id="new-item" class="primary full-action">＋ 신규 작성</button>
+<button id="import-open" class="import-action full-action">＋ 불러오기</button>
+<div id="import-panel" hidden><hr><div class="label-row"><h2>다른 블로그에서 불러오기</h2><button id="import-close" class="link">닫기</button></div>
+<label>불러올 종류<select id="import-type"><option value="item">작성 아이템</option><option value="article">작성된 글 · 일회용</option></select></label>
+<label>출처 블로그<select id="import-account"><option value="">블로그를 선택하세요</option></select></label>
+<label>출처 카테고리<select id="import-category"><option value="">카테고리를 선택하세요</option></select></label>
+<label>작성 아이템<select id="import-item"><option value="">아이템을 선택하세요</option></select></label>
+<div id="import-article-fields" hidden><label>실제 작성된 글<select id="source-article"><option value="">글을 선택하세요</option></select></label><small>원고와 생성된 이미지를 그대로 사용합니다. 글 내용은 수정할 수 없으며, 현재 블로그에서 작성이 완료되면 아이템이 자동 삭제됩니다.</small></div>
+<div class="label-row"><label for="import-target-category">현재 블로그의 카테고리</label><button id="import-refresh-categories" class="link">목록 새로고침</button></div><select id="import-target-category"><option value="">카테고리를 선택하세요</option></select>
+<button id="import-save" class="subtle">아이템 추가</button></div>
+<div id="item-list" aria-live="polite"></div>
+<div id="item-form" hidden><hr><div class="label-row"><h2 id="item-form-title">신규 작성 설정</h2><button id="close-item-form" class="link">닫기</button></div>
+<label>이 블로그의 기존 아이템 불러오기<select id="load-item"><option value="">빈 작성란으로 시작</option></select></label><small>현재 아이템과 삭제 기록의 내용을 복사해 새 아이템으로 작성할 수 있습니다. 다른 블로그 자료는 아래 불러오기에서 선택하세요.</small>
+<div class="label-row"><label for="category-select">카테고리</label><button id="refresh-categories" class="link">목록 새로고침</button></div>
+<select id="category-select"><option value="">카테고리를 선택하세요</option></select>
+<div id="manual-category" hidden><label>카테고리 이름<input id="category-name" placeholder="블로그에 표시된 이름 그대로"></label></div>
+<label>글의 주제·검색 키워드<textarea id="keyword" rows="2" placeholder="예: 초보 캠핑 준비물, 가을 캠핑장 선택"></textarea></label>
+<div class="grid"><label>서술 방식<select id="narrative-mode" aria-describedby="narrative-hint"><option value="explain">설명형</option><option value="persona">역할 화자형</option><option value="fiction">가상 사례형</option></select><small id="narrative-hint"></small></label><label>근거 기준<select id="evidence-mode" aria-describedby="evidence-hint"><option value="practical">실용</option><option value="standard" selected>표준</option><option value="strict">엄격</option><option value="source">원문 중심</option></select><small id="evidence-hint"></small></label></div>
+<div class="prompt-box"><div class="label-row"><b>화자·상황</b><button id="add-note" type="button" class="link" aria-label="화자·상황 추가">＋ 추가</button></div><div id="notes-list"></div><small>누가 어떤 상황에서 이야기하는지, 담고 싶은 내용과 말투를 적어 주세요. 항목마다 이미지를 첨부하고 본문 이미지에 어떻게 활용할지도 함께 설명할 수 있습니다.</small></div>
+<details><summary>글·검색 세부 설정</summary><div class="grid"><label>본문 최소 글자수 (공백 제외)<input id="article-min" type="number" min="500" max="10000" step="1" value="1800"></label><label>본문 최대 글자수 (공백 제외)<input id="article-max" type="number" min="500" max="10000" step="1" value="3000"></label></div><small>기본값은 1800~3000자이며 아이템마다 따로 저장합니다. 제목·참고자료·이미지 표식·링크 주소는 제외합니다.</small><label>기본 말투<input id="tone" placeholder="친근하고 차분한 설명"></label><label>글의 목적<input id="purpose" placeholder="초보자가 직접 실행할 수 있는 안내"></label><label>제외할 주제<input id="excluded" placeholder="반복하고 싶지 않은 소재"></label><div class="grid"><label>검색 범위<select id="search-channel"><option value="blog">블로그</option><option value="web">웹 전체</option><option value="news">뉴스</option></select></label><label>최신성<select id="freshness"><option value="auto">자동</option><option value="high">최근 정보 우선</option><option value="medium">보통</option><option value="low">기간 제한 낮음</option></select></label></div></details>
+<button id="save-item" class="subtle">작성 아이템 저장</button></div>
+</div>
+<div class="card"><h2>완성 방법</h2><label>작업 범위<select id="mode"><option value="generate">원고 생성 후 확인</option><option value="draft">생성 후 네이버 임시저장</option><option value="publish">생성 후 자동 발행</option></select></label>
+<div id="publish-options" hidden><div class="grid"><label>공개 범위<select id="visibility"><option value="private">비공개</option><option value="public">전체 공개</option></select></label><label>발행 시점<select id="schedule"><option value="now">즉시</option><option value="reserve">예약 발행</option></select></label></div><label id="reserve-field" hidden>몇 시간 후<input type="number" id="reserve-hours" min="1" max="720" value="3"></label></div>
+<details><summary>이미지</summary><label class="check"><input type="checkbox" id="title-image" checked>대표 이미지 사용</label><label>대표 이미지 비율<select id="title-ratio"><option>16:9</option><option>1:1</option><option>4:3</option><option>3:4</option><option>9:16</option></select></label><label class="check"><input type="checkbox" id="body-images" checked>본문 이미지 사용</label><label>본문 이미지 비율<select id="body-ratio"><option>16:9</option><option>1:1</option><option>4:3</option><option>3:4</option><option>9:16</option></select></label></details>
+<details><summary>반복 실행</summary><label>실행주기 · 아이템 사이 대기 (분)<input id="item-interval" type="number" min="0" max="10080" value="0"></label><small>0분이면 다음 아이템을 바로 실행합니다.</small><label>반복주기 · 전체 아이템 완료 후<select id="repeat"><option value="none">반복 없음 · 한 번씩 실행 후 종료</option><option value="once">대기 없이 전체 목록 반복</option><option value="repeat">지정 시간 후 전체 목록 반복</option></select></label><label id="interval-field" hidden>전체 목록 다음 반복까지 대기 (분)<input id="interval" type="number" min="1" max="10080" value="60"></label></details>
+</div>
+<div class="sticky-action"><div id="run-hint" class="muted">작성 아이템을 저장한 뒤 실행하세요.</div><button id="start" class="primary">목록 실행</button></div>
+</section>
+<section data-page="jobs" hidden><div class="section-title"><h1>작업 현황</h1><div class="row wrap"><button id="clear-jobs" class="link danger">목록 전체 삭제</button><button id="stop-queue" class="link">현재 작업 후 중지</button></div></div><div id="queue-status" class="card muted">대기 중인 작업이 없습니다.</div><div id="jobs-list"></div><div id="job-detail" class="card" hidden></div></section>
+<section data-page="settings" hidden><div class="section-title"><h1>설정</h1><span class="eyebrow">YOUR WORKSPACE</span></div>
+<div class="card" id="legacy-card" hidden><h2>기존 프로그램에서 가져오기</h2><p>블로그·카테고리·이미지 스타일·이력을 복사합니다. 현재 진행 중인 원고는 기존 프로그램에서 마무리하세요.</p><button id="import-legacy">기존 설정 가져오기</button></div>
+<div class="card"><h2>블로그 관리</h2><label>계정<select id="settings-account"><option value="">새 블로그 추가</option></select></label><label>플랫폼<select id="blog-platform"><option value="naver">네이버 블로그</option><option value="tistory">티스토리</option></select></label><label>블로그 ID<div class="input-action"><input id="blog-id" placeholder="example"><button id="detect-blog">현재 탭</button></div></label><small id="blog-id-hint">blog.naver.com/ 뒤의 ID입니다.</small><label>표시 이름<input id="blog-label" placeholder="내 블로그"></label><div class="row"><button id="save-account" class="primary">블로그 저장</button><button id="delete-account" class="danger">목록에서 제거</button></div><div id="archived-accounts"></div>
+<details><summary>계정 연결과 이미지 스타일</summary><p>블로그마다 전용 Chrome을 한 번 만들고 확장을 연결하면, 다음에도 같은 창·로그인·아이템을 재사용합니다.</p><div class="row wrap"><button id="account-chrome">전용 Chrome 열기</button><button id="disconnect-account">이 계정 연결 해제</button><button id="cancel-account">브라우저 대기 취소</button></div><label>이미지 스타일 참고<input type="file" id="sample-file" accept="image/png,image/jpeg,image/webp"></label><span id="sample-state" class="muted"></span><button id="sample-clear" class="link">참고 이미지 삭제</button>
+<details><summary>삭제한 작성 아이템 기록</summary><p>삭제한 아이템은 신규 작성의 불러오기 목록에 남습니다. 여기서 기록을 지우면 불러오기에서 제외됩니다.</p><div id="archived-items"></div><button id="clear-archive" class="danger">삭제 기록 전체 삭제</button></details></details><div id="saved-categories" hidden></div></div>
+<div class="card"><h2>AI 모델</h2><p>PC에 설치된 Codex CLI와 로그인 정보를 사용합니다.</p><div class="label-row"><label for="codex-model">사용할 모델</label><button id="models-refresh" class="link">목록 조회</button></div><select id="codex-model"><option value="">Codex 기본 모델</option></select><span id="model-state" class="muted"></span><details><summary>역할별 추론 수준 · CLI 경로</summary><div class="grid" id="agent-levels"></div><label>Codex CLI 경로 (자동 탐색 가능)<input id="codex-path" placeholder="비워 두면 자동 탐색"></label></details><button id="save-model" class="subtle">모델 설정 저장</button><button id="usage-refresh" class="link">사용량 확인</button><pre id="usage" class="muted"></pre></div>
+<div class="card footer-card"><b>BlogAuto Next 0.8.6</b><p>화면은 Chrome에, 생성 작업은 PC에.</p><button id="about" class="link">설치·데이터·라이선스 안내</button></div>
+</section>
+</main><div id="toast" role="status" aria-live="polite" hidden></div><script src="app.js"></script></body></html>

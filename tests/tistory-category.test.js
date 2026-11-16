@@ -1,0 +1,25 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
+const {Store}=require('../engine/store');const {Controller}=require('../engine/controller');
+const {configureBridge}=require('../vendor/blogauto/src/lib/extensionBridge');
+const {checkTistorySession,publishToTistory}=require('../vendor/blogauto/src/lib/tistoryPublisher');
+const {tistoryAccount}=require('../vendor/blogauto/src/lib/tistoryTarget');
+test('a standalone Tistory blog uses its own category and publication route',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'blogauto-tistory-category-'));
+  const bridge=configureBridge(root,0),calls=[];
+  bridge.snapshot=()=>({connected:true});
+  bridge.request=async(accountId,type,payload)=>{calls.push({accountId,type,payload});return type==='session'?{status:'expired'}:type==='categories'?{blogId:'example',categories:[{id:'티스토리 기록',name:'티스토리 기록'}]}:{published:true,url:'https://example.tistory.com/1'};};
+  const store=new Store(root),controller=new Controller(store,bridge);
+  const account=await controller.run('account.save',{platform:'tistory',blogId:'example.tistory.com'});
+  const item=await controller.run('item.save',{accountId:account.id,category:'티스토리 기록',keyword:'캠핑'});
+  const form=controller.itemForms(account.id,store.data.preferences)[0];
+  assert.equal(item.category,'티스토리 기록');assert.equal(form.platform,'tistory');assert.equal(form.tistoryBlogId,'example');
+  await checkTistorySession({tistoryBlogId:form.tistoryBlogId,category:form.category,interactiveLogin:false});
+  await publishToTistory({...form,title:'제목',article:'본문',bodyImages:[]});
+  const categories=await controller.run('account.categories',{id:account.id});
+  assert.equal(categories.categories[0].name,'티스토리 기록');
+  assert.deepEqual(calls.slice(0,2).map(call=>call.payload.category),['티스토리 기록','티스토리 기록']);
+  assert.deepEqual(calls.map(call=>call.accountId),[tistoryAccount('example').id,tistoryAccount('example').id,tistoryAccount('example').id]);
+  const {publishSequence}=require('../vendor/blogauto/src/lib/publishSequence');
+  const called=[];await publishSequence({...form,title:'제목',article:'본문'}, {save:()=>{},naver:()=>called.push('naver'),tistory:()=>{called.push('tistory');return {published:true,url:'https://example.tistory.com/1'};}});
+  assert.deepEqual(called,['tistory']);
+});
