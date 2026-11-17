@@ -185,6 +185,7 @@ class Controller{
     if(action==='account.delete'){
       if(this.busy(args.id))throw Error('이 블로그의 진행 중인 작업을 먼저 마쳐 주세요.');const a=this.store.account(args.id);a.archivedAt=new Date().toISOString();this.bridge.cancelAccount(a.id);this.store.save();return true;
     }
+    if(action==='account.purge')return require('./accountRemoval').purgeAccount(this,args.id);
     if(action==='account.restore'){
       if(this.busy(args.id))throw Error('이 블로그의 진행 중인 작업을 먼저 마쳐 주세요.');const a=d.accounts.find(a=>a.id===args.id && a.archivedAt);if(!a)throw Error('복원할 블로그를 찾지 못했습니다.');
       delete a.archivedAt;this.store.save();return a;

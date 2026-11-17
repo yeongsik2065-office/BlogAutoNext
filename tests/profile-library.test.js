@@ -56,6 +56,64 @@ test('removing and restoring a blog retains its ID, profile, and writing items',
   assert.equal(reopened.data.items.find(i=>i.id===item.id).keyword,'캠핑');
 });
 
+test('permanent deletion removes only the selected blog and keeps shared data in another blog',async()=>{
+  const root=temp(),store=new Store(root),controller=new Controller(store,bridge);
+  const source=await controller.run('account.save',{blogId:'remove-me'});
+  const other=await controller.run('account.save',{blogId:'keep-me'});
+  const attachmentId='a'.repeat(64),attachmentFile=path.join(root,'attachments',attachmentId+'.png');
+  fs.mkdirSync(path.dirname(attachmentFile),{recursive:true});fs.writeFileSync(attachmentFile,'image');
+  store.data.attachments[attachmentId]={id:attachmentId,ext:'png'};
+  const notes=[{text:'사진 활용',attachments:[{id:attachmentId}]}];
+  store.data.items.push({id:'source-item',accountId:source.id,writingNotes:notes},{id:'other-item',accountId:other.id,writingNotes:notes});
+  const job=store.addJob({accountId:source.id,blogId:source.blogId,writingNotes:notes});
+  store.data.history.push({id:job.id,account_id:source.id});
+  const jobDir=path.join(root,'jobs',job.id),imageDir=path.join(root,'image',job.id);
+  for(const dir of [jobDir,imageDir]){fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'file.png'),'image');}
+  fs.writeFileSync(path.join(profileDataDir(root,source),'profile-marker'),'profile');
+  const kept=store.addJob({accountId:other.id,blogId:other.blogId});
+  store.patchJob(kept.id,{result:{article:'원고',titleImagePath:path.join(imageDir,'file.png')}});
+  store.save();
+  const result=await controller.run('account.purge',{id:source.id});
+  assert.equal(result.removedJobs,1);
+  assert.equal(fs.existsSync(profileDataDir(root,source)),false);
+  assert.equal(fs.existsSync(jobDir),false);
+  assert.equal(fs.existsSync(imageDir),true);
+  assert.equal(fs.existsSync(attachmentFile),true);
+  assert.equal(fs.existsSync(profileDataDir(root,other)),true);
+  const reopened=new Store(root);
+  assert.deepEqual(reopened.data.accounts.map(a=>a.id),[other.id]);
+  assert.deepEqual(reopened.data.items.map(i=>i.id),['other-item']);
+  assert.deepEqual(reopened.data.jobs.map(j=>j.id),[kept.id]);
+  assert.equal(reopened.data.history.length,0);
+});
+
+test('permanent deletion blocks a pending cross-blog copy',async()=>{
+  const store=new Store(temp()),controller=new Controller(store,bridge);
+  const source=await controller.run('account.save',{blogId:'original'});
+  const other=await controller.run('account.save',{blogId:'copy-target'});
+  store.data.items.push({id:'pending-copy',accountId:other.id,kind:'article_copy',sourceAccountId:source.id});
+  store.save();
+  await assert.rejects(controller.run('account.purge',{id:source.id}),/일회용 아이템/);
+  assert.equal(fs.existsSync(profileDataDir(store.root,source)),true);
+  assert.equal(store.data.accounts.length,2);
+});
+
+test('permanent deletion clears archived blogs and their private files',async()=>{
+  const root=temp(),store=new Store(root),controller=new Controller(store,bridge);
+  const account=await controller.run('account.save',{blogId:'old-archive'});
+  const attachmentId='b'.repeat(64),attachmentFile=path.join(root,'attachments',attachmentId+'.png');
+  fs.mkdirSync(path.dirname(attachmentFile),{recursive:true});fs.writeFileSync(attachmentFile,'image');
+  store.data.attachments[attachmentId]={id:attachmentId,ext:'png'};
+  store.data.items.push({id:'old-item',accountId:account.id,archivedAt:'2026-01-01',writingNotes:[{text:'첨부',attachments:[{id:attachmentId}]}]});
+  store.save();
+  await controller.run('account.delete',{id:account.id});
+  await controller.run('account.purge',{id:account.id});
+  assert.equal(controller.snapshot().archivedAccounts.length,0);
+  assert.equal(fs.existsSync(attachmentFile),false);
+  assert.equal(fs.existsSync(profileDataDir(root,account)),false);
+  assert.equal(new Store(root).data.items.length,0);
+});
+
 test('a finished article can be copied to another blog item and edited without changing the source',async()=>{
   const store=new Store(temp()),controller=new Controller(store,bridge);
   const sourceAccount=await controller.run('account.save',{blogId:'sourceblog'});
