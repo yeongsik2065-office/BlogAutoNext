@@ -169,7 +169,7 @@ async function refresh(initial=false){
   renderAccounts();renderConnection();renderItems();renderImportAccounts();renderImportTargetCategories();renderArchived();renderArchivedAccounts();renderJobs();if(initial)loadPreferences();if(!$('import-panel').hidden && $('import-account').value && Date.now()-libraryRefreshedAt>10000)await loadLibrary().catch(e=>toast(e.message,true));
   if(detailId && $('detail-log')){const j=await rpc('job.get',{id:detailId});if(j && j.status!=='archived'){if($('job-detail').dataset.status!==j.status || $('job-detail').dataset.error!==(j.error || ''))await showJob(detailId,false);else{ $('detail-route').innerHTML=routeHtml(j);renderImageProgress(j);$('detail-log').innerHTML=jobLogHtml(j.events);}}else{detailId='';$('job-detail').hidden=true;}}
 }
-async function connect(){try{await send('next.connect');profileTarget=await send('next.profileTarget').catch(()=>null);await refresh(true);watchChanges();}catch(e){$('engine-dot').className='dot offline';$('engine-status').textContent='실행 도우미 연결 필요';$('setup').hidden=false;$('setup-error').textContent=e.message;}}
+async function connect(){try{await send('next.connect');profileTarget=await send('next.profileTarget').catch(()=>null);await refresh(true);watchChanges();checkCodexAuth().catch(error=>{$('codex-auth-state').textContent=error.message;});}catch(e){$('engine-dot').className='dot offline';$('engine-status').textContent='실행 도우미 연결 필요';$('setup').hidden=false;$('setup-error').textContent=e.message;}}
 async function watchChanges(){
   const generation=++watchGeneration;
   let cursor=state?.revision || 0;
@@ -256,6 +256,23 @@ bind('clear-archive',async()=>{const a=settingsAccount();await rpc('item.archive
 $('archived-items').addEventListener('click',async e=>{const b=e.target.closest('[data-archive-delete]');if(!b)return;try{const a=settingsAccount();await rpc('item.archive.delete',{accountId:a.id,id:b.dataset.archiveDelete});await refresh();toast('삭제 기록을 지웠습니다.');}catch(error){toast(error.message,true);}});
 $('saved-categories').addEventListener('click',async e=>{const b=e.target.closest('[data-category-delete]');if(!b)return;try{await rpc('category.delete',{accountId:settingsAccount().id,id:b.dataset.categoryDelete});await refresh();loadSettingsAccount();renderCategories();}catch(error){toast(error.message,true);}});
 bind('import-legacy',async()=>{const r=await rpc('legacy.import');await refresh(true);toast(r.message);});
+let codexLoginTimer=null,codexLoginChecks=0;
+function showCodexAuth(result){
+  const label=result.status==='connected'?`AI 연결 완료 · ${result.method==='api_key'?'API 키':'ChatGPT'} 계정`:result.status==='starting' || result.running?'브라우저에서 Codex 로그인을 완료해 주세요. 완료되면 자동 확인합니다. 로그인 창이 열리지 않으면 PowerShell에서 codex login을 실행하세요.':result.status==='not_installed'?'Codex CLI가 설치되지 않았습니다. 설치 후 다시 확인하세요.':result.status==='signed_out'?'AI 로그인이 필요합니다. AI 로그인을 눌러 주세요.':result.message || 'AI 연결 상태를 확인할 수 없습니다. PowerShell에서 codex login status를 실행해 주세요.';
+  $('codex-auth-state').textContent=label;
+  if(result.status==='connected' || !result.running){clearInterval(codexLoginTimer);codexLoginTimer=null;}
+}
+async function checkCodexAuth(){const result=await rpc('codex.auth.status');showCodexAuth(result);return result;}
+bind('codex-status',checkCodexAuth);
+bind('codex-login',async()=>{
+  const result=await rpc('codex.auth.start');showCodexAuth(result);
+  if(result.status==='connected')return;
+  codexLoginChecks=0;clearInterval(codexLoginTimer);
+  codexLoginTimer=setInterval(async()=>{
+    if(++codexLoginChecks>100){clearInterval(codexLoginTimer);codexLoginTimer=null;$('codex-auth-state').textContent='로그인이 오래 걸리고 있습니다. 완료 후 연결 상태 확인을 눌러 주세요.';return;}
+    try{await checkCodexAuth();}catch(error){clearInterval(codexLoginTimer);codexLoginTimer=null;$('codex-auth-state').textContent=error.message;}
+  },3000);
+});
 bind('models-refresh',async()=>{const c=await rpc('codex.models'),value=$('codex-model').value;$('codex-model').innerHTML=option('','Codex 기본 모델')+(c.models || []).map(m=>option(m.id,m.displayName)).join('');if([...$('codex-model').options].some(o=>o.value===value))$('codex-model').value=value;$('model-state').textContent=c.status==='ready'?'사용 가능한 모델 목록을 불러왔습니다.':c.status==='not_installed'?'Codex CLI를 설치하고 로그인해 주세요.':'모델 목록을 가져오지 못했습니다. CLI 로그인 상태를 확인하세요.';});
 bind('save-model',async()=>{await rpc('preferences.save',{codexModel:$('codex-model').value,codexCmdPath:$('codex-path').value,agentModels:Object.fromEntries(['main','research','writer','image'].map(role=>[role,$('agent-'+role).value]))});await refresh();toast('모델 설정을 저장했습니다.');});
 bind('usage-refresh',async()=>{$('usage').textContent=JSON.stringify(await rpc('codex.usage'),null,2);});

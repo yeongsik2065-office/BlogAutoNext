@@ -5,7 +5,7 @@ const text=(v,n=1200)=>String(v || '').trim().slice(0,n);
 const {normalizeWritingPolicy,narrativeModes,evidenceModes}=core('writingPolicy');
 const safeId=v=>/^[a-zA-Z0-9_-]{1,100}$/.test(String(v));
 class Controller{
-  constructor(store,bridge){this.store=store;this.bridge=bridge;this.scheduler=new SchedulerPool(store,id=>this.execute(id));}
+  constructor(store,bridge){this.store=store;this.bridge=bridge;this.scheduler=new SchedulerPool(store,id=>this.execute(id));this.codexAuth=new (require('./codexAuth').CodexAuth)();}
   snapshot(){
     const d=this.store.data;
     const counts=new Map(),recent=[];
@@ -298,6 +298,8 @@ class Controller{
       this.store.save();return {count};
     }
     if(action==='codex.models')return core('codexModels').getCodexCatalog(core('codexPlatform').resolveCodexCmdPath(d.preferences.codexCmdPath));
+    if(action==='codex.auth.status')return this.codexAuth.status(d.preferences.codexCmdPath);
+    if(action==='codex.auth.start')return this.codexAuth.start(d.preferences.codexCmdPath);
     if(action==='codex.usage')return core('codexRunner').fetchCodexUsageSnapshot();
     if(action==='legacy.import')return this.importLegacy();
     throw Error('지원하지 않는 요청입니다: '+action);
