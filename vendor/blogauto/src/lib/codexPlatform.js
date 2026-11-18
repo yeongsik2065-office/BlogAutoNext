@@ -1,6 +1,13 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+let storePackageCache;
+function storePackageRoot() {
+  if(storePackageCache && Date.now()-storePackageCache.at<60000)return storePackageCache.root;
+  let root='';
+  try{root=require('node:child_process').execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command','Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1 -ExpandProperty InstallLocation'],{encoding:'utf8',windowsHide:true,timeout:8000,stdio:['ignore','pipe','pipe']}).trim();}catch{}
+  storePackageCache={at:Date.now(),root};return root;
+}
 
 function context(options = {}) {
   const platform = options.platform || process.platform;
@@ -26,7 +33,10 @@ function executable(file, ctx) {
 
 function buildCodexEnvironment(options = {}) {
   const ctx = context(options);
-  if (ctx.platform === 'win32') return { ...ctx.env };
+  if (ctx.platform === 'win32') {
+    const key=Object.keys(ctx.env).find(k=>k.toLowerCase()==='path') || 'PATH';
+    return {...ctx.env,[key]:[ctx.path.dirname(process.execPath),ctx.env[key] || ''].join(';')};
+  }
   const additions = [ctx.env.NVM_BIN, ctx.env.VOLTA_HOME && ctx.path.join(ctx.env.VOLTA_HOME, 'bin'),
     ctx.env.npm_config_prefix && ctx.path.join(ctx.env.npm_config_prefix, 'bin'),
     ctx.path.join(ctx.home, '.local/bin'), ctx.path.join(ctx.home, '.npm-global/bin'),
@@ -61,6 +71,11 @@ function findDesktopCodexExecutable(options = {}) {
       if (entry.isDirectory()) candidates.push(ctx.path.join(root, entry.name, 'codex.exe'));
     }
   } catch {}
+  if(!options.fs && process.platform==='win32'){
+    const installedRoot=storePackageRoot();
+    if(installedRoot)candidates.push(ctx.path.join(installedRoot,'app','resources','codex.exe'));
+    candidates.push(ctx.path.join(ctx.env.APPDATA || ctx.path.join(ctx.home,'AppData/Roaming'),'npm','codex.cmd'));
+  }
   return candidates.filter(file => executable(file, ctx))
     .sort((a, b) => ctx.fs.statSync(b).mtimeMs - ctx.fs.statSync(a).mtimeMs)[0] || '';
 }
@@ -70,6 +85,7 @@ function resolveCodexCmdPath(value, options = {}) {
   const raw = String(value || '').trim();
   if (!isDefaultCodexCommand(raw)) {
     if (ctx.platform === 'win32') {
+      if(!ctx.fs.existsSync(raw) && /[\\/]OpenAI\.Codex_[^\\/]+[\\/]app[\\/]resources[\\/]codex\.exe$/i.test(raw))return findDesktopCodexExecutable(options) || raw;
       const root = ctx.path.join(ctx.env.LOCALAPPDATA || ctx.path.join(ctx.home, 'AppData/Local'), 'OpenAI/Codex/bin');
       const relative = ctx.path.relative(root, raw);
       if (!ctx.fs.existsSync(raw) && relative && !relative.startsWith('..') && !ctx.path.isAbsolute(relative)

@@ -256,17 +256,26 @@ bind('clear-archive',async()=>{const a=settingsAccount();await rpc('item.archive
 $('archived-items').addEventListener('click',async e=>{const b=e.target.closest('[data-archive-delete]');if(!b)return;try{const a=settingsAccount();await rpc('item.archive.delete',{accountId:a.id,id:b.dataset.archiveDelete});await refresh();toast('삭제 기록을 지웠습니다.');}catch(error){toast(error.message,true);}});
 $('saved-categories').addEventListener('click',async e=>{const b=e.target.closest('[data-category-delete]');if(!b)return;try{await rpc('category.delete',{accountId:settingsAccount().id,id:b.dataset.categoryDelete});await refresh();loadSettingsAccount();renderCategories();}catch(error){toast(error.message,true);}});
 bind('import-legacy',async()=>{const r=await rpc('legacy.import');await refresh(true);toast(r.message);});
-let codexLoginTimer=null,codexLoginChecks=0;
+let codexLoginTimer=null,codexLoginChecks=0,codexOpenedUrl='',codexStatusPending=null;
+function openCodexLogin(result){
+  if(!result.loginUrl)return;
+  const url=new URL(result.loginUrl);
+  if(url.origin!=='https://auth.openai.com' || url.pathname!=='/oauth/authorize')return;
+  const link=$('codex-login-link');link.href=url.href;link.hidden=false;
+  if(codexOpenedUrl!==url.href){codexOpenedUrl=url.href;chrome.tabs.create({url:url.href}).catch(()=>{$('codex-auth-state').textContent='아래 로그인 페이지 열기를 눌러 인증을 진행하세요.';});}
+}
 function showCodexAuth(result){
-  const label=result.status==='connected'?`AI 연결 완료 · ${result.method==='api_key'?'API 키':'ChatGPT'} 계정`:result.status==='starting' || result.running?'브라우저에서 Codex 로그인을 완료해 주세요. 완료되면 자동 확인합니다. 로그인 창이 열리지 않으면 PowerShell에서 codex login을 실행하세요.':result.status==='not_installed'?'Codex CLI가 설치되지 않았습니다. 설치 후 다시 확인하세요.':result.status==='signed_out'?'AI 로그인이 필요합니다. AI 로그인을 눌러 주세요.':result.message || 'AI 연결 상태를 확인할 수 없습니다. PowerShell에서 codex login status를 실행해 주세요.';
+  const label=result.message || (result.status==='connected'?`AI 연결 완료 · ${result.method==='api_key'?'API 키':'ChatGPT'} 계정`:result.running?'로그인 페이지에서 인증을 완료해 주세요. 완료 후 자동으로 연결 상태를 확인합니다.':result.status==='not_installed'?'Codex CLI를 찾지 못했습니다. 설치하거나 CLI 경로를 지정해 주세요.':result.status==='signed_out'?'AI 로그인이 필요합니다. AI 로그인을 눌러 주세요.':'연결 상태 확인을 눌러 주세요.');
   $('codex-auth-state').textContent=label;
+  $('codex-login-link').hidden=!result.loginUrl;
+  openCodexLogin(result);
   if(result.status==='connected' || !result.running){clearInterval(codexLoginTimer);codexLoginTimer=null;}
 }
-async function checkCodexAuth(){const result=await rpc('codex.auth.status');showCodexAuth(result);return result;}
+function checkCodexAuth(){if(codexStatusPending)return codexStatusPending;codexStatusPending=rpc('codex.auth.status').then(result=>{showCodexAuth(result);return result;}).finally(()=>{codexStatusPending=null;});return codexStatusPending;}
 bind('codex-status',checkCodexAuth);
 bind('codex-login',async()=>{
   const result=await rpc('codex.auth.start');showCodexAuth(result);
-  if(result.status==='connected')return;
+  if(!result.running){await checkCodexAuth();return;}
   codexLoginChecks=0;clearInterval(codexLoginTimer);
   codexLoginTimer=setInterval(async()=>{
     if(++codexLoginChecks>100){clearInterval(codexLoginTimer);codexLoginTimer=null;$('codex-auth-state').textContent='로그인이 오래 걸리고 있습니다. 완료 후 연결 상태 확인을 눌러 주세요.';return;}
