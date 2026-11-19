@@ -1258,6 +1258,9 @@ async function runCodexTask({
   agent = "main",
   imageRequest
 }) {
+  const provider=require('../../../../engine/aiProviders').providerFor(options,agent);
+  if(provider==='gemini')return require('../../../../engine/gemini').runTask(arguments[0]);
+  if(provider!=='codex')throw Error('지원하지 않는 AI CLI입니다: '+provider);
   const directText=require('./textTaskOutput').isTextStage(agent);
   const directOutput = directText || agent === "image" || agent === "imageStyle";
   if(directText)prompt=require('./textTaskOutput').responsePrompt(prompt);

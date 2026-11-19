@@ -49,7 +49,7 @@ function loadCategory(){
   $('manual-category').hidden=v!=='manual';if(v!=='manual')$('category-name').value=remote?.name || saved?.name || item?.category || '';
 }
 function preferences(){return {...state.preferences,mode:$('mode').value,repeatMode:$('repeat').value,repeatMinutes:Number($('interval').value),itemIntervalMinutes:Number($('item-interval').value),includeTitleImage:$('title-image').checked,maxBodyImages:$('body-images').checked?10:0,publishVisibility:$('visibility').value,publishScheduleMode:$('schedule').value,reserveAfterHours:Number($('reserve-hours').value),titleImageAspectRatio:$('title-ratio').value,bodyImageAspectRatio:$('body-ratio').value};}
-function loadPreferences(){const a=state?.accounts.find(a=>a.id===$('write-account').value),p={...state.preferences,...a?.runPreferences};$('mode').value=p.mode;$('repeat').value=p.repeatMode;$('interval').value=p.repeatMinutes;$('item-interval').value=p.itemIntervalMinutes || 0;$('title-image').checked=p.includeTitleImage;$('body-images').checked=p.maxBodyImages>0;$('visibility').value=p.publishVisibility==='public'?'public':'private';$('schedule').value=p.publishScheduleMode;$('reserve-hours').value=p.reserveAfterHours;$('title-ratio').value=p.titleImageAspectRatio;$('body-ratio').value=p.bodyImageAspectRatio;$('codex-path').value=p.codexCmdPath || '';if(p.codexModel){$('codex-model').innerHTML=option('','Codex 기본 모델')+option(p.codexModel,p.codexModel);$('codex-model').value=p.codexModel;}for(const role of ['main','research','writer','image'])$('agent-'+role).value=p.agentModels?.[role] || 'high';toggleOptions();}
+function loadPreferences(){const a=state?.accounts.find(a=>a.id===$('write-account').value),p={...state.preferences,...a?.runPreferences};$('mode').value=p.mode;$('repeat').value=p.repeatMode;$('interval').value=p.repeatMinutes;$('item-interval').value=p.itemIntervalMinutes || 0;$('title-image').checked=p.includeTitleImage;$('body-images').checked=p.maxBodyImages>0;$('visibility').value=p.publishVisibility==='public'?'public':'private';$('schedule').value=p.publishScheduleMode;$('reserve-hours').value=p.reserveAfterHours;$('title-ratio').value=p.titleImageAspectRatio;$('body-ratio').value=p.bodyImageAspectRatio;$('codex-path').value=p.codexCmdPath || '';if(p.codexModel){$('codex-model').innerHTML=option('','Codex 기본 모델')+option(p.codexModel,p.codexModel);$('codex-model').value=p.codexModel;}for(const role of ['main','research','writer','image'])$('agent-'+role).value=p.agentModels?.[role] || 'high';loadAISettings(p);toggleOptions();}
 function toggleOptions(){const tistory=state?.accounts.find(a=>a.id===$('write-account').value)?.platform==='tistory';$('mode').querySelector('[value="draft"]').disabled=tistory;if(tistory && $('mode').value==='draft')$('mode').value='generate';$('publish-options').hidden=$('mode').value!=='publish';$('reserve-field').hidden=$('schedule').value!=='reserve';$('interval-field').hidden=$('repeat').value!=='repeat';const cycleText={none:'전체 목록 한 번 실행',once:'전체 목록 바로 반복',repeat:'전체 목록 대기 후 반복'};$('run-hint').textContent=`실행 가능 아이템 ${runnableItems().length}개 · ${cycleText[$('repeat').value] || cycleText.once}`;$('start').textContent='목록 실행';}
 function activeItems(){return (state?.items || []).filter(i=>i.accountId===$('write-account').value&&!i.archivedAt);}
 function runnableItems(){return activeItems().filter(i=>!i.pendingJobId&&!i.blockedJobId);}
@@ -189,7 +189,11 @@ async function watchChanges(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && state)refresh().catch(()=>{});});
 document.querySelectorAll('[data-tab]').forEach(el=>el.addEventListener('click',()=>{tab(el.dataset.tab);if(el.dataset.tab==='settings'&&state)loadSettingsAccount();}));
-$('agent-levels').innerHTML=[['main','검수'],['research','조사'],['writer','작성'],['image','이미지']].map(([id,name])=>`<label>${name}<select id="agent-${id}">${['low','medium','high','xhigh'].map(v=>option(v,{low:'낮음',medium:'보통',high:'높음',xhigh:'매우 높음'}[v])).join('')}</select></label>`).join('');
+const aiRoles=['main','research','writer','image'];
+$('agent-levels').innerHTML=[['main','검수'],['research','조사'],['writer','작성'],['image','이미지']].map(([id,name])=>`<div><label>${name} CLI<select id="provider-${id}"><option value="codex">Codex</option><option value="gemini" ${id==='image'?'disabled':''}>Gemini${id==='image'?' · 이미지 생성 미지원':''}</option></select></label><label>${name} 추론 수준<select id="agent-${id}">${['low','medium','high','xhigh'].map(v=>option(v,{low:'낮음',medium:'보통',high:'높음',xhigh:'매우 높음'}[v])).join('')}<option value="auto" hidden>Gemini 자동</option></select></label></div>`).join('');
+function syncRoleProviders(){for(const role of aiRoles){const gemini=$('provider-'+role).value==='gemini',effort=$('agent-'+role);effort.disabled=gemini;effort.querySelector('[value="auto"]').hidden=!gemini;if(gemini)effort.value='auto';else if(effort.value==='auto')effort.value=state?.preferences.agentModels?.[role] || 'high';}}
+function loadAISettings(p){$('gemini-path').value=p.geminiCmdPath || '';const model=p.geminiModel || 'auto';if(![...$('gemini-model').options].some(o=>o.value===model))$('gemini-model').add(new Option(model,model));$('gemini-model').value=model;for(const role of aiRoles)$('provider-'+role).value=p.agentProviders?.[role] || 'codex';syncRoleProviders();}
+for(const role of aiRoles)$('provider-'+role).addEventListener('change',syncRoleProviders);
 bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('reconnect',connect);for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
 $('write-account').addEventListener('change',loadAccount);$('category-select').addEventListener('change',loadCategory);$('settings-account').addEventListener('change',loadSettingsAccount);
 $('blog-platform').addEventListener('change',updatePlatformHint);
@@ -265,15 +269,16 @@ function openCodexLogin(result){
   if(codexOpenedUrl!==url.href){codexOpenedUrl=url.href;chrome.tabs.create({url:url.href}).catch(()=>{$('codex-auth-state').textContent='아래 로그인 페이지 열기를 눌러 인증을 진행하세요.';});}
 }
 function showCodexAuth(result){
-  const label=result.message || (result.status==='connected'?`AI 연결 완료 · ${result.method==='api_key'?'API 키':'ChatGPT'} 계정`:result.running?'로그인 페이지에서 인증을 완료해 주세요. 완료 후 자동으로 연결 상태를 확인합니다.':result.status==='not_installed'?'Codex CLI를 찾지 못했습니다. 설치하거나 CLI 경로를 지정해 주세요.':result.status==='signed_out'?'AI 로그인이 필요합니다. AI 로그인을 눌러 주세요.':'연결 상태 확인을 눌러 주세요.');
+  const label=result.message || (result.status==='connected'?`Codex 연결 완료 · ${result.method==='api_key'?'API 키':'ChatGPT'} 계정`:result.running?'로그인 페이지에서 인증을 완료해 주세요. 완료 후 자동으로 연결 상태를 확인합니다.':result.status==='not_installed'?'Codex CLI를 찾지 못했습니다. 설치하거나 CLI 경로를 지정해 주세요.':result.status==='signed_out'?'Codex 로그인이 필요합니다. Codex 로그인을 눌러 주세요.':'연결 상태 확인을 눌러 주세요.');
   $('codex-auth-state').textContent=label;
   $('codex-login-link').hidden=!result.loginUrl;
   openCodexLogin(result);
   if(result.status==='connected' || !result.running){clearInterval(codexLoginTimer);codexLoginTimer=null;}
 }
 function checkCodexAuth(){if(codexStatusPending)return codexStatusPending;codexStatusPending=rpc('codex.auth.status').then(result=>{showCodexAuth(result);return result;}).finally(()=>{codexStatusPending=null;});return codexStatusPending;}
-bind('codex-status',checkCodexAuth);
+bind('codex-status',async()=>{await saveAISettings();return checkCodexAuth();});
 bind('codex-login',async()=>{
+  await saveAISettings();
   const result=await rpc('codex.auth.start');showCodexAuth(result);
   if(!result.running){await checkCodexAuth();return;}
   codexLoginChecks=0;clearInterval(codexLoginTimer);
@@ -283,6 +288,9 @@ bind('codex-login',async()=>{
   },3000);
 });
 bind('models-refresh',async()=>{const c=await rpc('codex.models'),value=$('codex-model').value;$('codex-model').innerHTML=option('','Codex 기본 모델')+(c.models || []).map(m=>option(m.id,m.displayName)).join('');if([...$('codex-model').options].some(o=>o.value===value))$('codex-model').value=value;$('model-state').textContent=c.status==='ready'?'사용 가능한 모델 목록을 불러왔습니다.':c.status==='not_installed'?'Codex CLI를 설치하고 로그인해 주세요.':'모델 목록을 가져오지 못했습니다. CLI 로그인 상태를 확인하세요.';});
-bind('save-model',async()=>{await rpc('preferences.save',{codexModel:$('codex-model').value,codexCmdPath:$('codex-path').value,agentModels:Object.fromEntries(['main','research','writer','image'].map(role=>[role,$('agent-'+role).value]))});await refresh();toast('모델 설정을 저장했습니다.');});
+async function saveAISettings(){return rpc('preferences.save',{codexModel:$('codex-model').value,codexCmdPath:$('codex-path').value,geminiModel:$('gemini-model').value,geminiCmdPath:$('gemini-path').value,agentProviders:Object.fromEntries(aiRoles.map(role=>[role,$('provider-'+role).value])),agentModels:Object.fromEntries(aiRoles.map(role=>[role,$('agent-'+role).value==='auto'?(state?.preferences.agentModels?.[role] || 'high'):$('agent-'+role).value]))});}
+bind('save-model',async()=>{await saveAISettings();await refresh();toast('Codex·Gemini와 역할별 CLI 설정을 저장했습니다.');});
+bind('gemini-login',async()=>{await saveAISettings();$('gemini-auth-state').textContent='Gemini 로그인 창을 여는 중입니다.';try{const result=await rpc('gemini.auth.start');$('gemini-auth-state').textContent=result.message;}catch(error){$('gemini-auth-state').textContent=error.message;throw error;}});
+bind('gemini-status',async()=>{await saveAISettings();$('gemini-auth-state').textContent='선택한 Gemini 모델의 연결을 확인하는 중입니다.';try{const result=await rpc('gemini.auth.status');$('gemini-auth-state').textContent=result.message;}catch(error){$('gemini-auth-state').textContent=error.message;throw error;}});
 bind('usage-refresh',async()=>{$('usage').textContent=JSON.stringify(await rpc('codex.usage'),null,2);});
 connect();

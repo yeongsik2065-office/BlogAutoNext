@@ -163,6 +163,7 @@ class Controller{
     if(action==='preferences.save'){
       const {accountId,...changes}=args,p={...d.preferences,...(accountId?this.store.account(accountId).runPreferences:{}),...changes};p.repeatMode=['none','once','repeat'].includes(p.repeatMode)?p.repeatMode:'once';p.repeatMinutes=Math.max(1,Number(p.repeatMinutes)||60);p.itemIntervalMinutes=Math.min(10080,Math.max(0,Math.floor(Number(p.itemIntervalMinutes)||0)));p.userWritingPrompt=text(p.userWritingPrompt);
       p.reserveAfterHours=Math.max(1,Number(p.reserveAfterHours)||3);
+      require('./aiProviders').validate(p);
       if(accountId){const a=this.store.account(accountId);a.runPreferences=Object.fromEntries(['mode','repeatMode','repeatMinutes','itemIntervalMinutes','includeTitleImage','maxBodyImages','publishVisibility','publishScheduleMode','reserveAfterHours','titleImageAspectRatio','bodyImageAspectRatio'].map(key=>[key,p[key]]));}
       else d.preferences=p;
       this.store.save();return p;
@@ -301,6 +302,9 @@ class Controller{
     if(action==='codex.auth.status')return this.codexAuth.status(d.preferences.codexCmdPath);
     if(action==='codex.auth.start')return this.codexAuth.start(d.preferences.codexCmdPath);
     if(action==='codex.usage')return core('codexRunner').fetchCodexUsageSnapshot();
+    if(action==='gemini.models')return {models:require('./gemini').models,source:'aliases'};
+    if(action==='gemini.auth.status')return require('./gemini').status(d.preferences);
+    if(action==='gemini.auth.start')return require('./gemini').login(d.preferences,this.store.root);
     if(action==='legacy.import')return this.importLegacy();
     throw Error('지원하지 않는 요청입니다: '+action);
   }

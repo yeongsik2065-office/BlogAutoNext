@@ -11,7 +11,7 @@ function read(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
   catch(error) { if(error.code==='ENOENT') return structuredClone(fallback); throw new Error('저장 파일을 읽지 못했습니다: '+path.basename(file)+' · '+error.message); }
 }
-const defaults = {mode:'generate',repeatMode:'once',repeatMinutes:60,itemIntervalMinutes:0,userWritingPrompt:'',includeTitleImage:true,maxBodyImages:10,titleImageAspectRatio:'16:9',bodyImageAspectRatio:'16:9',publishVisibility:'private',publishScheduleMode:'now',reserveAfterHours:3,codexModel:'',codexCmdPath:'',agentModels:{main:'high',research:'high',writer:'high',image:'medium'}};
+const defaults = {mode:'generate',repeatMode:'once',repeatMinutes:60,itemIntervalMinutes:0,userWritingPrompt:'',includeTitleImage:true,maxBodyImages:10,titleImageAspectRatio:'16:9',bodyImageAspectRatio:'16:9',publishVisibility:'private',publishScheduleMode:'now',reserveAfterHours:3,geminiModel:'auto',geminiCmdPath:'',agentProviders:{main:'codex',research:'codex',writer:'codex',image:'codex'},codexModel:'',codexCmdPath:'',agentModels:{main:'high',research:'high',writer:'high',image:'medium'}};
 class Store {
   constructor(root) {
     this.revision=Date.now();this.changeListeners=new Set();
