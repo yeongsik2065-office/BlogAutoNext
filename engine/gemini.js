@@ -14,14 +14,19 @@ function request({custom,model='auto',prompt,cwd,timeout=180000},spawnProcess=sp
   const npmEntry=path.join(path.dirname(file),'node_modules','@google','gemini-cli','dist','index.js');
   const nodeEntry=batch && fs.existsSync(npmEntry);
   return new Promise((resolve,reject)=>{
-    const child=spawnProcess(nodeEntry?process.execPath:batch?`"${file}"`:file,[...(nodeEntry?[npmEntry]:[]),'--model',model,'--output-format','json','--prompt','Follow_input'],{cwd,env:buildCodexEnvironment({command:file}),windowsHide:true,shell:batch && !nodeEntry,stdio:['pipe','pipe','pipe']});
-    let output='',done=false;
+    const child=spawnProcess(nodeEntry?process.execPath:batch?`"${file}"`:file,[...(nodeEntry?[npmEntry]:[]),'--model',model,'--output-format','json','--prompt','Follow_input'],{cwd,env:{...buildCodexEnvironment({command:file}),GEMINI_CLI_TRUST_WORKSPACE:'true'},windowsHide:true,shell:batch && !nodeEntry,stdio:['pipe','pipe','pipe']});
+    let output='',errorOutput='',done=false;
     const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);error?reject(error):resolve(result);};
     const timer=setTimeout(()=>{child.kill();finish(Error('Gemini 응답 시간이 초과됐습니다. 저장된 원고는 유지됩니다.'));},timeout);
     child.stdout.on('data',chunk=>{output+=chunk.toString();if(output.length>4*1024*1024){child.kill();finish(Error('Gemini 응답 크기를 초과했습니다.'));}});
-    child.stderr.resume();child.stdin.on('error',()=>{});child.on('error',()=>finish(Error('Gemini CLI를 실행하지 못했습니다. 경로를 확인하세요.')));
+    child.stderr.on('data',chunk=>{errorOutput=(errorOutput+chunk.toString()).slice(-8000);});child.stdin.on('error',()=>{});child.on('error',()=>finish(Error('Gemini CLI를 실행하지 못했습니다. 경로를 확인하세요.')));
     child.on('close',code=>{if(done)return;let data;try{data=JSON.parse(output);}catch{}
-      if(code!==0 || data?.error)return finish(Error(code===41?'Gemini 로그인이 필요합니다. Google 계정으로 로그인하세요.':`Gemini 요청 실패 (${code}). 로그인·모델 접근 권한·사용량 한도를 확인하세요.`));
+      if(code!==0 || data?.error){
+        const detail=String(data?.error?.message || data?.error || errorOutput || '').replace(/\s+/g,' ').trim().slice(0,500);
+        if(code===55 && /trusted directory|trusted workspace|신뢰/i.test(detail))return finish(Error('Gemini 작업 폴더 신뢰 확인이 필요합니다. 실행 도우미를 업데이트한 뒤 다시 시도하세요.'));
+        if(code===41)return finish(Error('Gemini 로그인이 필요합니다. Google 계정으로 로그인하세요.'));
+        return finish(Error(`Gemini 요청 실패 (${code}). ${detail || '로그인·모델 접근 권한·사용량 한도를 확인하세요.'}`));
+      }
       if(typeof data?.response!=='string')return finish(Error('Gemini 응답 형식을 확인하지 못했습니다. CLI 업데이트가 필요할 수 있습니다.'));
       finish(null,data);
     });child.stdin.end(prompt);

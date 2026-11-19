@@ -49,6 +49,16 @@ test('Gemini headless protocol sends prompts over stdin and handles authenticati
   assert.equal(sent,'private content');
 });
 
+test('Gemini headless requests trust only the temporary job workspace',async()=>{
+  let options;
+  function spawnFake(_file,_args,spawnOptions){
+    options=spawnOptions;const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{};
+    queueMicrotask(()=>{child.stdout.end(JSON.stringify({response:'OK'}));child.emit('close',0);});return child;
+  }
+  await gemini.request({custom:__filename,prompt:'OK'},spawnFake);
+  assert.equal(options.env.GEMINI_CLI_TRUST_WORKSPACE,'true');
+});
+
 test('missing Gemini and unsupported images give explicit errors',async()=>{
   const state=await gemini.status({geminiCmdPath:path.join(temporary(),'missing.exe')});assert.equal(state.status,'not_installed');
   await assert.rejects(gemini.runTask({options:{},agent:'image'}),/이미지 생성/);
