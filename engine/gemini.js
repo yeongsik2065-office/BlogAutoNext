@@ -12,10 +12,10 @@ function request({custom,model='auto',apiKey='',prompt,cwd,timeout=180000},spawn
   if(!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,150}$/.test(model))throw Error('Gemini 모델 이름을 확인하세요.');
   if(!String(apiKey).trim())throw Error('Gemini API 키를 입력하고 저장하세요.');
   const file=command(custom),batch=/\.(cmd|bat)$/i.test(file);
-  const npmEntry=path.join(path.dirname(file),'node_modules','@google','gemini-cli','dist','index.js');
-  const nodeEntry=batch && fs.existsSync(npmEntry);
+  const npmEntry=[path.join(path.dirname(file),'node_modules','@google','gemini-cli','dist','index.js'),path.join(path.dirname(file),'node_modules','@google','gemini-cli','bundle','gemini.js')].find(fs.existsSync);
+  const nodeEntry=batch && npmEntry;
   return new Promise((resolve,reject)=>{
-    const child=spawnProcess(nodeEntry?process.execPath:batch?`"${file}"`:file,[...(nodeEntry?[npmEntry]:[]),'--model',model,'--output-format','json','--prompt','Follow_input'],{cwd,env:{...buildCodexEnvironment({command:file}),GEMINI_API_KEY:String(apiKey).trim(),GEMINI_DEFAULT_AUTH_TYPE:'gemini-api-key',GEMINI_CLI_TRUST_WORKSPACE:'true'},windowsHide:true,shell:batch && !nodeEntry,stdio:['pipe','pipe','pipe']});
+    const child=spawnProcess(nodeEntry?process.execPath:batch?`"${file}"`:file,[...(nodeEntry?[npmEntry]:[]),'--model',model,'--output-format','json','--skip-trust','--prompt','Follow_input'],{cwd,env:{...buildCodexEnvironment({command:file}),GEMINI_API_KEY:String(apiKey).trim(),GEMINI_DEFAULT_AUTH_TYPE:'gemini-api-key',GEMINI_CLI_TRUST_WORKSPACE:'true'},windowsHide:true,shell:batch && !nodeEntry,stdio:['pipe','pipe','pipe']});
     let output='',errorOutput='',done=false;
     const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);error?reject(error):resolve(result);};
     const timer=setTimeout(()=>{child.kill();finish(Error('Gemini 응답 시간이 초과됐습니다. 저장된 원고는 유지됩니다.'));},timeout);
@@ -25,7 +25,7 @@ function request({custom,model='auto',apiKey='',prompt,cwd,timeout=180000},spawn
       if(code!==0 || data?.error){
         const detail=String(data?.error?.message || data?.error || errorOutput || '').replace(/\s+/g,' ').trim().slice(0,500);
         if(code===55 && /trusted directory|trusted workspace|신뢰/i.test(detail))return finish(Error('Gemini 작업 폴더 신뢰 확인이 필요합니다. 실행 도우미를 업데이트한 뒤 다시 시도하세요.'));
-        if(code===41)return finish(Error('Gemini 로그인이 필요합니다. Google 계정으로 로그인하세요.'));
+        if(code===41)return finish(Error('Gemini API 키 인증에 실패했습니다. AI Studio에서 키와 프로젝트 상태를 확인하세요.'));
         return finish(Error(`Gemini 요청 실패 (${code}). ${detail || '로그인·모델 접근 권한·사용량 한도를 확인하세요.'}`));
       }
       if(typeof data?.response!=='string')return finish(Error('Gemini 응답 형식을 확인하지 못했습니다. CLI 업데이트가 필요할 수 있습니다.'));
@@ -36,7 +36,7 @@ function request({custom,model='auto',apiKey='',prompt,cwd,timeout=180000},spawn
 async function status(preferences){
   if(!locate(preferences.geminiCmdPath))return {status:'not_installed',message:'Gemini CLI가 없습니다. 설치 안내를 확인하세요.'};
   if(!String(preferences.geminiApiKey || '').trim())return {status:'not_configured',message:'Gemini API 키를 입력하고 저장하세요.'};
-  try{await request({custom:preferences.geminiCmdPath,model:preferences.geminiModel || 'auto',apiKey:preferences.geminiApiKey,prompt:'Reply only OK. Do not use tools.',timeout:60000});return {status:'connected',message:'Gemini API 키 연결 확인 완료 · 선택한 모델의 응답을 확인했습니다.'};}
+  try{await request({custom:preferences.geminiCmdPath,model:preferences.geminiModel || 'auto',apiKey:preferences.geminiApiKey,prompt:'Reply only OK. Do not use tools.',timeout:20000});return {status:'connected',message:'Gemini API 키 연결 확인 완료 · 선택한 모델의 응답을 확인했습니다.'};}
   catch(error){return {status:'unavailable',message:error.message};}
 }
 async function runTask({options,prompt,promptFileName,resultFileName,agent,log=()=>{},...offsets},requestTask=request){

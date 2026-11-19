@@ -47,7 +47,7 @@ test('Gemini headless protocol sends prompts over stdin and handles authenticati
     child.stdin.on('data',chunk=>sent+=chunk);
     queueMicrotask(()=>{child.stdout.end(JSON.stringify({error:{type:'FatalAuthenticationError'}}));child.emit('close',41);});return child;
   }
-  await assert.rejects(gemini.request({custom:__filename,apiKey:'test-key',prompt:'private content'},spawnFake),/로그인/);
+  await assert.rejects(gemini.request({custom:__filename,apiKey:'test-key',prompt:'private content'},spawnFake),/API 키 인증/);
   assert.equal(sent,'private content');
 });
 
@@ -60,6 +60,17 @@ test('Gemini headless requests trust only the temporary job workspace',async()=>
   await gemini.request({custom:__filename,apiKey:'test-key',prompt:'OK'},spawnFake);
   assert.equal(options.env.GEMINI_CLI_TRUST_WORKSPACE,'true');
   assert.equal(options.env.GEMINI_API_KEY,'test-key');assert.equal(options.env.GEMINI_DEFAULT_AUTH_TYPE,'gemini-api-key');
+});
+
+test('Windows npm bundle is launched through Node without a command shell',async()=>{
+  const root=temporary(),commandPath=path.join(root,'gemini.cmd'),bundle=path.join(root,'node_modules','@google','gemini-cli','bundle','gemini.js');
+  fs.writeFileSync(commandPath,'');fs.mkdirSync(path.dirname(bundle),{recursive:true});fs.writeFileSync(bundle,'');
+  function spawnFake(executable,args,options){
+    assert.equal(executable,process.execPath);assert.equal(args[0],bundle);assert.ok(args.includes('--skip-trust'));assert.equal(options.shell,false);
+    const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{};
+    queueMicrotask(()=>{child.stdout.end(JSON.stringify({response:'OK'}));child.emit('close',0);});return child;
+  }
+  await gemini.request({custom:commandPath,apiKey:'test-key',prompt:'OK'},spawnFake);
 });
 
 test('missing Gemini and unsupported images give explicit errors',async()=>{
