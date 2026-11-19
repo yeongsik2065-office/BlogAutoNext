@@ -73,6 +73,16 @@ test('Windows npm bundle is launched through Node without a command shell',async
   await gemini.request({custom:commandPath,apiKey:'test-key',prompt:'OK'},spawnFake);
 });
 
+test('API key verification uses a short model-list request without sending a prompt',async()=>{
+  let requestOptions;
+  function requestFake(options,callback){
+    requestOptions=options;const request=new EventEmitter();request.setTimeout=()=>{};request.destroy=()=>{};
+    request.end=()=>queueMicrotask(()=>{const response=new EventEmitter();response.statusCode=200;callback(response);response.emit('data',JSON.stringify({models:[{name:'models/test'}]}));response.emit('end');});return request;
+  }
+  const result=await gemini.verifyApiKey('test-key',requestFake);
+  assert.equal(result.models[0].name,'models/test');assert.equal(requestOptions.path,'/v1beta/models?pageSize=1');assert.equal(requestOptions.headers['x-goog-api-key'],'test-key');
+});
+
 test('missing Gemini and unsupported images give explicit errors',async()=>{
   const state=await gemini.status({geminiCmdPath:path.join(temporary(),'missing.exe')});assert.equal(state.status,'not_installed');
   assert.throws(()=>gemini.request({custom:__filename,prompt:'OK'}),/API 키/);
