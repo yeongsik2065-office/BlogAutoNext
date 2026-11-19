@@ -12,9 +12,11 @@ test('role CLI choices persist into new job forms and invalid providers cannot b
   await controller.run('item.save',{accountId:account.id,category:'기본',keyword:'주제'});
   const providers={main:'gemini',research:'gemini',writer:'codex',image:'codex'};
   await controller.run('preferences.save',{agentProviders:providers,geminiModel:'flash',geminiCmdPath:'C:\\Gemini\\gemini.cmd'});
+  await controller.run('preferences.save',{geminiApiKey:'secret-gemini-key'});
   const reopened=new Store(store.root);assert.deepEqual(reopened.data.preferences.agentProviders,providers);
   const form=controller.itemForms(account.id,store.data.preferences)[0];
-  assert.equal(form.geminiModel,'flash');assert.deepEqual(form.agentProviders,providers);
+  assert.equal(form.geminiModel,'flash');assert.equal(form.geminiApiKey,undefined);assert.deepEqual(form.agentProviders,providers);
+  const snapshot=controller.snapshot();assert.equal(snapshot.preferences.geminiApiKey,'');assert.equal(snapshot.preferences.geminiApiKeyStored,true);
   assert.equal(providerFor(form,'humanizer'),'codex');assert.equal(providerFor(form,'imageStyle'),'codex');
   await assert.rejects(controller.run('preferences.save',{agentProviders:{writer:'unknown'}}),/CLI/);
   await assert.rejects(controller.run('preferences.save',{agentProviders:{image:'gemini'}}),/이미지/);
@@ -30,7 +32,7 @@ test('actual task dispatcher routes writer and humanizer to Gemini without a Cod
 
 test('Gemini JSON response is saved and usage offsets are preserved',async()=>{
   const jobDir=temporary();let usage;
-  const result=await gemini.runTask({options:{jobDir,geminiModel:'flash',onTokenUsage:u=>usage=u},agent:'writer',prompt:'Write JSON.',promptFileName:'prompt.txt',resultFileName:'writer.json',tokenOffset:50},async request=>{
+  const result=await gemini.runTask({options:{jobDir,geminiModel:'flash',geminiApiKey:'test-key',onTokenUsage:u=>usage=u},agent:'writer',prompt:'Write JSON.',promptFileName:'prompt.txt',resultFileName:'writer.json',tokenOffset:50},async request=>{
     assert.equal(request.model,'flash');assert.match(request.prompt,/Return JSON only/);
     return {response:'```json\n{"article":"본문"}\n```',stats:{models:{flash:{tokens:{input:20,candidates:10}}}}};
   });
@@ -45,7 +47,7 @@ test('Gemini headless protocol sends prompts over stdin and handles authenticati
     child.stdin.on('data',chunk=>sent+=chunk);
     queueMicrotask(()=>{child.stdout.end(JSON.stringify({error:{type:'FatalAuthenticationError'}}));child.emit('close',41);});return child;
   }
-  await assert.rejects(gemini.request({custom:__filename,prompt:'private content'},spawnFake),/로그인/);
+  await assert.rejects(gemini.request({custom:__filename,apiKey:'test-key',prompt:'private content'},spawnFake),/로그인/);
   assert.equal(sent,'private content');
 });
 
@@ -55,11 +57,13 @@ test('Gemini headless requests trust only the temporary job workspace',async()=>
     options=spawnOptions;const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{};
     queueMicrotask(()=>{child.stdout.end(JSON.stringify({response:'OK'}));child.emit('close',0);});return child;
   }
-  await gemini.request({custom:__filename,prompt:'OK'},spawnFake);
+  await gemini.request({custom:__filename,apiKey:'test-key',prompt:'OK'},spawnFake);
   assert.equal(options.env.GEMINI_CLI_TRUST_WORKSPACE,'true');
+  assert.equal(options.env.GEMINI_API_KEY,'test-key');assert.equal(options.env.GEMINI_DEFAULT_AUTH_TYPE,'gemini-api-key');
 });
 
 test('missing Gemini and unsupported images give explicit errors',async()=>{
   const state=await gemini.status({geminiCmdPath:path.join(temporary(),'missing.exe')});assert.equal(state.status,'not_installed');
+  assert.throws(()=>gemini.request({custom:__filename,prompt:'OK'}),/API 키/);
   await assert.rejects(gemini.runTask({options:{},agent:'image'}),/이미지 생성/);
 });

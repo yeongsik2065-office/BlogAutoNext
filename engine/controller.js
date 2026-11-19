@@ -10,17 +10,19 @@ class Controller{
     const d=this.store.data;
     const counts=new Map(),recent=[];
     for(let index=d.jobs.length-1;index>=0;index--){const job=d.jobs[index];if(job.status==='archived')continue;const accountId=job.form?.accountId,n=counts.get(accountId) || 0;if(n>=50)continue;counts.set(accountId,n+1);recent.push(job);}
-    return {version:config.version,revision:this.store.revision,preferences:d.preferences,items:d.items,imported:d.imported,legacyAvailable:fs.existsSync(path.join(config.legacyRoot,'account-categories.json')),
+    const preferences={...d.preferences,geminiApiKey:'',geminiApiKeyStored:Boolean(d.preferences.geminiApiKey)};
+    return {version:config.version,revision:this.store.revision,preferences,items:d.items,imported:d.imported,legacyAvailable:fs.existsSync(path.join(config.legacyRoot,'account-categories.json')),
       accounts:d.accounts.filter(a=>!a.archivedAt).map(a=>({...a,sampleImagePath:undefined,connection:this.bridge.snapshot(a.id)})),
       archivedAccounts:d.accounts.filter(a=>a.archivedAt).map(({id,blogId,label,platform,archivedAt})=>({id,blogId,label,platform:platform || 'naver',archivedAt})),queues:d.queues,activeAccounts:this.scheduler.activeAccounts(),active:this.scheduler.anyBusy(),
-      jobs:recent.map(({id,status,title,error,createdAt,usage,form,events,publications})=>({id,status,title,error,createdAt,usage,form,events:(events || []).slice(-12),publications}))};
+      jobs:recent.map(({id,status,title,error,createdAt,usage,form,events,publications})=>({id,status,title,error,createdAt,usage,form:{...form,geminiApiKey:''},events:(events || []).slice(-12),publications}))};
   }
   form(account,category,prefs){
     if(!category || !text(category.keyword))throw Error('선택한 카테고리의 검색 키워드를 입력하세요.');
     const length=core('articleRequirements').articleLengthRange(category);
     const writingNotes=Array.isArray(category.writingNotes)?structuredClone(category.writingNotes):[];
     const platform=account.platform || 'naver';
-    return {...prefs,...category,accountId:account.id,platform,blogId:account.blogId,category:category.name,categoryId:category.remoteId || '',tistoryBlogId:platform==='tistory'?account.blogId:'',
+    const {geminiApiKey,...safePreferences}=prefs;
+    return {...safePreferences,...category,accountId:account.id,platform,blogId:account.blogId,category:category.name,categoryId:category.remoteId || '',tistoryBlogId:platform==='tistory'?account.blogId:'',
       articleMinCharacters:length.min,articleMaxCharacters:length.max,writingNotes,...normalizeWritingPolicy(category),
       publishToTistoryAfterNaver:false,
       userWritingPrompt:text(writingNotes.length?writingNotes.map((note,i)=>`${i+1}. ${note.text}`).join('\n'):prefs.userWritingPrompt,12000),includeTitleImage:prefs.includeTitleImage!==false,maxBodyImages:prefs.maxBodyImages===0?0:10,
@@ -304,7 +306,6 @@ class Controller{
     if(action==='codex.usage')return core('codexRunner').fetchCodexUsageSnapshot();
     if(action==='gemini.models')return {models:require('./gemini').models,source:'aliases'};
     if(action==='gemini.auth.status')return require('./gemini').status(d.preferences);
-    if(action==='gemini.auth.start')return require('./gemini').login(d.preferences,this.store.root);
     if(action==='legacy.import')return this.importLegacy();
     throw Error('지원하지 않는 요청입니다: '+action);
   }

@@ -37,7 +37,7 @@ async function generate(store,job){
   const context=createRetrievalContext();
   const directSources=mergeSearchResults(await fetchExplicitBlogSources(form,log,{context}),[]);
   const history=store.data.history.filter(h=>h.account_id===account.id || (!h.account_id && (account.platform || 'naver')==='naver' && h.blog_id===account.blogId));
-  const options={...form,referenceImages,jobDir,runtimeRoot:store.root,topicMode:'auto',topic:form.keyword,
+  const options={...form,geminiApiKey:store.data.preferences.geminiApiKey,referenceImages,jobDir,runtimeRoot:store.root,topicMode:'auto',topic:form.keyword,
     codexCmdPath:resolveCodexCmdPath(form.codexCmdPath || ''),generationCheckpoint:job.checkpoint || null,
     currentDateLabel:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date()),
     keywordLanes:keywordPlan(form.keyword,history).lanes,recommendedKeywordLanes:keywordPlan(form.keyword,history).recommended,

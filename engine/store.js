@@ -11,7 +11,7 @@ function read(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
   catch(error) { if(error.code==='ENOENT') return structuredClone(fallback); throw new Error('저장 파일을 읽지 못했습니다: '+path.basename(file)+' · '+error.message); }
 }
-const defaults = {mode:'generate',repeatMode:'once',repeatMinutes:60,itemIntervalMinutes:0,userWritingPrompt:'',includeTitleImage:true,maxBodyImages:10,titleImageAspectRatio:'16:9',bodyImageAspectRatio:'16:9',publishVisibility:'private',publishScheduleMode:'now',reserveAfterHours:3,geminiModel:'auto',geminiCmdPath:'',agentProviders:{main:'codex',research:'codex',writer:'codex',image:'codex'},codexModel:'',codexCmdPath:'',agentModels:{main:'high',research:'high',writer:'high',image:'medium'}};
+const defaults = {mode:'generate',repeatMode:'once',repeatMinutes:60,itemIntervalMinutes:0,userWritingPrompt:'',includeTitleImage:true,maxBodyImages:10,titleImageAspectRatio:'16:9',bodyImageAspectRatio:'16:9',publishVisibility:'private',publishScheduleMode:'now',reserveAfterHours:3,geminiModel:'auto',geminiCmdPath:'',geminiApiKey:'',agentProviders:{main:'codex',research:'codex',writer:'codex',image:'codex'},codexModel:'',codexCmdPath:'',agentModels:{main:'high',research:'high',writer:'high',image:'medium'}};
 class Store {
   constructor(root) {
     this.revision=Date.now();this.changeListeners=new Set();
@@ -35,6 +35,7 @@ class Store {
     if(legacy && legacyAccountId){this.data.queues[legacyAccountId] ||= legacy;this.data.queue=null;}
     const queues=[...Object.values(this.data.queues),...(this.data.queue?[this.data.queue]:[])];
     for(const job of this.data.jobs) {
+      if(job.form)delete job.form.geminiApiKey;
       if(job.status==='publishing') {job.status='uncertain';job.error='PC 엔진이 종료되어 발행 결과를 확인하지 못했습니다. 자동 재발행하지 않습니다.';}
       else if(['generating','waiting_model','paused','image_pending'].includes(job.status)) {job.status='failed';job.error=[job.error || job.modelError?.detail,'PC 엔진이 종료되어 이 작업을 중단했습니다. 다음 아이템으로 진행합니다.'].filter(Boolean).join('\n');}
       else if(job.status==='queued' && !queues.some(q=>q?.running && q.ids?.includes(job.id))){job.status='skipped';job.error='실행되지 않은 이전 대기 작업입니다.';}
