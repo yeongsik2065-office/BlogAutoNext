@@ -41,7 +41,7 @@ class Controller{
   itemForms(accountId,preferences){
     return this.store.data.items.filter(i=>i.accountId===accountId && !i.archivedAt && !i.pendingJobId && !i.blockedJobId).map(i=>{
       const account=this.store.account(i.accountId);
-      return {...this.form(account,{name:i.category,remoteId:i.categoryId,keyword:i.keyword,preferredTone:i.preferredTone,publishPurpose:i.publishPurpose,excludedTopics:i.excludedTopics,articleMinCharacters:i.articleMinCharacters,articleMaxCharacters:i.articleMaxCharacters,writingNotes:i.writingNotes,searchChannel:i.searchChannel,freshnessLevel:i.freshnessLevel,trustBlogAsSource:i.trustBlogAsSource,narrativeMode:i.narrativeMode,evidenceMode:i.evidenceMode},{...preferences,userWritingPrompt:i.userWritingPrompt}),itemId:i.id,...(i.kind==='article_copy'?{copySourceJobId:i.sourceJobId,copySourceAccountId:i.sourceAccountId}: {})};
+      return {...this.form(account,{name:i.category,remoteId:i.categoryId,keyword:i.keyword,allowRewrite:i.allowRewrite===true,preferredTone:i.preferredTone,publishPurpose:i.publishPurpose,excludedTopics:i.excludedTopics,articleMinCharacters:i.articleMinCharacters,articleMaxCharacters:i.articleMaxCharacters,writingNotes:i.writingNotes,searchChannel:i.searchChannel,freshnessLevel:i.freshnessLevel,trustBlogAsSource:i.trustBlogAsSource,narrativeMode:i.narrativeMode,evidenceMode:i.evidenceMode},{...preferences,userWritingPrompt:i.userWritingPrompt}),itemId:i.id,...(i.kind==='article_copy'?{copySourceJobId:i.sourceJobId,copySourceAccountId:i.sourceAccountId}: {})};
     });
   }
   finishCopyItem(job,remove){
@@ -218,7 +218,7 @@ class Controller{
       }).filter(note=>note.text || note.attachments.length);
       if(writingNotes.reduce((n,note)=>n+note.attachments.length,0)>12)throw Error('한 아이템에 이미지는 최대 12개까지 첨부할 수 있습니다.');
       const userWritingPrompt=writingNotes.map((note,i)=>`${i+1}. ${note.text}`).join('\n').slice(0,12000);
-      const item={id:prior?.id || crypto.randomUUID(),accountId:a.id,category,categoryId:/^\d+$/.test(String(args.categoryId || ''))?String(args.categoryId):'',keyword,publishPurpose:text(args.publishPurpose),preferredTone:text(args.preferredTone),excludedTopics:text(args.excludedTopics),userWritingPrompt,writingNotes,articleMinCharacters,articleMaxCharacters,searchChannel:['blog','web','news'].includes(args.searchChannel)?args.searchChannel:'blog',freshnessLevel:['auto','low','medium','high'].includes(args.freshnessLevel)?args.freshnessLevel:'auto',...writingPolicy,updatedAt:new Date().toISOString()};
+      const item={id:prior?.id || crypto.randomUUID(),accountId:a.id,category,categoryId:/^\d+$/.test(String(args.categoryId || ''))?String(args.categoryId):'',keyword,allowRewrite:args.allowRewrite===true,publishPurpose:text(args.publishPurpose),preferredTone:text(args.preferredTone),excludedTopics:text(args.excludedTopics),userWritingPrompt,writingNotes,articleMinCharacters,articleMaxCharacters,searchChannel:['blog','web','news'].includes(args.searchChannel)?args.searchChannel:'blog',freshnessLevel:['auto','low','medium','high'].includes(args.freshnessLevel)?args.freshnessLevel:'auto',...writingPolicy,updatedAt:new Date().toISOString()};
       if(prior)Object.assign(prior,item);else d.items.push(item);this.store.save();return item;
     }
     if(action==='item.remove'){

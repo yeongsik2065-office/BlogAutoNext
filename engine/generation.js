@@ -41,7 +41,7 @@ async function generate(store,job){
     codexCmdPath:resolveCodexCmdPath(form.codexCmdPath || ''),generationCheckpoint:job.checkpoint || null,
     currentDateLabel:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date()),
     keywordLanes:keywordPlan(form.keyword,history).lanes,recommendedKeywordLanes:keywordPlan(form.keyword,history).recommended,
-    searchResults:directSources,sourceQuality:directSources.length?summarizeSourceQuality(directSources,'auto',form):{status:'not_requested'},publishedTopics:publishedTopics(history),historyTitles:history.map(h=>h.title),
+    searchResults:directSources,sourceQuality:directSources.length?summarizeSourceQuality(directSources,'auto',form):{status:'not_requested'},publishedTopics:form.allowRewrite?[]:publishedTopics(history),historyTitles:form.allowRewrite?[]:history.map(h=>h.title),
     accountImageStyle:account,getAccountImageStyle:()=>store.account(account.id),
     onAccountImageStylePrompt:(result,source)=>{saveStyleResult(account,source,result);store.save();},
     onGenerationCheckpoint:checkpoint=>{store.patchJob(job.id,{checkpoint});},

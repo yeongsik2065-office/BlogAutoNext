@@ -65,6 +65,11 @@ test('mock 5: three duplicate subjects stop without creating an article',async()
   assert.equal(result.status,'duplicate_retry');assert.equal(calls.research,3);assert.equal(calls.writer,0);
 });
 
+test('rewrite permission lets the same subject and title reach the writer',async()=>{
+  const {result,calls}=await simulate({researchRows:[research({novelty:{duplicate:true,reason:'기존 글과 같음'}})],options:{allowRewrite:true,publishedTopics:[{title:'모의 점검 글'}],onFinalTitleCandidate:()=>({duplicate:true})}});
+  assert.equal(result.status,'success',result.failureReason);assert.equal(calls.writer,1);
+});
+
 test('mock 6: a wrong source ID is repaired before review',async()=>{
   const cite=(sourceId)=>[{sourceId,url:web.url,sourceKind:'web'}];
   const article='가'.repeat(2200)+'\n[SECTION - 참고자료]\n참고 1: 관리 안내\n'+web.url;

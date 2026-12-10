@@ -4,7 +4,7 @@ Chrome 사이드패널 + Node.js 실행 도우미로 구성한 독립 배포 프
 
 ## 설치와 첫 실행 (Windows x64)
 
-1. 배포 파일 **BlogAutoNext-1.0.8-win-x64.exe** 하나를 실행합니다. 관리자 권한은 필요하지 않습니다. 실행 도우미와 확장 폴더가 설치되고 실행 도우미가 시작됩니다.
+1. 배포 파일 **BlogAutoNext-1.0.9-win-x64.exe** 하나를 실행합니다. 관리자 권한은 필요하지 않습니다. 실행 도우미와 확장 폴더가 설치되고 실행 도우미가 시작됩니다.
 2. Chrome이 없다면 설치 안내 창의 [Google 공식 다운로드 페이지](https://www.google.com/chrome/) 링크에서 먼저 설치합니다. 안내 창의 **확장 관리 페이지 열기 · 주소 복사**를 눌러 `chrome://extensions`로 이동합니다. 빈 탭만 열리면 `Ctrl+L → Ctrl+V → Enter`를 누릅니다. **개발자 모드 → 압축해제된 확장 프로그램을 로드합니다**를 선택합니다.
 3. `%LOCALAPPDATA%\BlogAutoNext\extension` 폴더를 선택합니다.
 4. 확장 아이콘을 누릅니다. 사이드패널에서 도우미 연결을 확인한 뒤 설치 안내 창을 닫습니다. ↗ 버튼으로 넓게 열 수 있습니다. 안내 창을 놓친 경우 같은 EXE를 다시 실행하면 기존 설치를 확인하고 도우미를 필요할 때만 시작한 뒤 안내를 다시 표시합니다.
@@ -54,7 +54,7 @@ npm test
 npm run build
 ```
 
-배포 파일은 `dist/BlogAutoNext-1.0.8-win-x64.exe` **하나**입니다. 빌드 중 생기는 같은 이름의 폴더는 중간 산출물이며 배포할 필요가 없습니다. EXE 안에는 Node 실행 파일, 확장 폴더, 의존성, 라이선스 고지가 포함됩니다. 실행 Node 바이너리는 기본적으로 `C:\Program Files\nodejs\node.exe`이며 다른 바이너리는 `BLOGAUTO_NODE_BINARY`로 지정할 수 있습니다. 이 경우 그 버전에 맞는 `licenses/Node-LICENSE.txt`도 교체해야 합니다.
+배포 파일은 `dist/BlogAutoNext-1.0.9-win-x64.exe` **하나**입니다. 빌드 중 생기는 같은 이름의 폴더는 중간 산출물이며 배포할 필요가 없습니다. EXE 안에는 Node 실행 파일, 확장 폴더, 의존성, 라이선스 고지가 포함됩니다. 실행 Node 바이너리는 기본적으로 `C:\Program Files\nodejs\node.exe`이며 다른 바이너리는 `BLOGAUTO_NODE_BINARY`로 지정할 수 있습니다. 이 경우 그 버전에 맞는 `licenses/Node-LICENSE.txt`도 교체해야 합니다.
 
 테스트용 데이터와 포트는 `BLOGAUTO_NEXT_DATA`, `BLOGAUTO_NEXT_PORT`로 분리할 수 있습니다. 배포 확장은 고정 포트 `46322`를 사용합니다.
 
