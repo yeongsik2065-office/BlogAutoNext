@@ -13,6 +13,34 @@ const research=(overrides={})=>({status:'PASS',finalTitle:'모의 점검 글',se
 const writer=(article='가'.repeat(2200),citations=[],overrides={})=>({status:'success',title:'모의 점검 글',article,citations,bodyImages:[],...overrides});
 const review=(overrides={})=>({status:'PASS',failureReason:'',articleAnswersTitle:true,topicPreserved:true,factualityPass:true,sourceUsePass:true,riskExpressionPass:true,publishable:true,humanizerDecisions:[],issues:[],revisionInstructions:[],...overrides});
 
+test('writer image numbering is repaired before the structural validation stage',async()=>{
+  const {normalizeImagePlan}=require('../vendor/blogauto/src/lib/imagePlanRepair');
+  const {writerImageContractIssueReason}=require('../vendor/blogauto/src/lib/codexRunner')._private;
+  const article='[SECTION - 준비]\n  [image insert- 1]\n'+('가'.repeat(1000))+'\n[SECTION - 관리]\n[IMAGE INSERT - 1]\n'+('나'.repeat(1000));
+  const written=writer(article,[],{bodyImages:[{sequence:1,sectionHeading:'준비',prompt:'준비 이미지'},{sequence:1,sectionHeading:'관리',prompt:'관리 이미지'}]});
+  let writers=0;
+  const deps={bodyImageLimit:()=>0,researchPrompt:()=>'',writerPrompt:()=>'',writerRetry:()=>'',reviewPrompt:()=>'',writerIssue:()=>'',imagePromptIssue:writerImageContractIssueReason,normalizeImagePlan,reviewIssue:()=>'',runTask:async({agent})=>{
+    if(agent==='research')return research();if(agent==='writer'){writers++;return written;}if(agent==='humanizer')return {status:'success',edits:[]};if(agent==='main')return review();throw Error('unexpected');
+  }};
+  const result=await generate({jobDir:fs.mkdtempSync(path.join(os.tmpdir(),'image-repair-')),topicMode:'manual',includeTitleImage:false,maxBodyImages:10,searchResults:[]},()=>{},deps);
+  assert.equal(result.status,'success',result.failureReason);assert.equal(writers,1);assert.deepEqual(result.bodyImages.map(x=>x.sequence),[1,2]);
+});
+
+test('resume reuses research after a writer crash and calls the failed writer again',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'blogauto-resume-stages-'));let saved,crash=true;const calls={research:0,writer:0};
+  const deps={bodyImageLimit:()=>0,researchPrompt:()=>'',writerPrompt:()=>'',writerRetry:()=>'',reviewPrompt:()=>'',writerIssue:()=>'',imagePromptIssue:()=>'',reviewIssue:()=>'',runTask:async({agent})=>{
+    if(agent==='research'){calls.research++;return research();}
+    if(agent==='writer'){calls.writer++;if(crash)throw Error('writer crash');return writer();}
+    if(agent==='humanizer')return {status:'success',edits:[]};
+    if(agent==='main')return review();
+    throw Error('unexpected agent');
+  }};
+  const options={jobDir:root,topicMode:'manual',includeTitleImage:false,maxBodyImages:0,searchResults:[],onGenerationCheckpoint:value=>{saved=value;}};
+  await assert.rejects(generate(options,()=>{},deps),/writer crash/);assert.equal(calls.research,1);
+  crash=false;const result=await generate({...options,generationCheckpoint:saved},()=>{},deps);
+  assert.equal(result.status,'success',result.failureReason);assert.equal(calls.research,1);assert.equal(calls.writer,2);
+});
+
 async function simulate({researchRows=[research()],writerRows=[writer()],reviewRows=[review()],sources=[],search,options={},imageFailure,humanizerFailure}={}){
   const calls={research:0,writer:0,main:0,search:0,image:0};
   const logs=[];

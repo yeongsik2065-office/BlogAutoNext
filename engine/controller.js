@@ -4,8 +4,21 @@ const core=name=>require(path.join(config.core,name));
 const text=(v,n=1200)=>String(v || '').trim().slice(0,n);
 const {normalizeWritingPolicy,narrativeModes,evidenceModes}=core('writingPolicy');
 const safeId=v=>/^[a-zA-Z0-9_-]{1,100}$/.test(String(v));
+function canResumeImages(job){
+  const saved=job.checkpoint?.imageCheckpoint;
+  return job.status==='failed' && job.checkpoint?.version===2 && saved?.version===1 && saved.review?.status==='PASS' && Boolean(saved.title && String(saved.writer?.article || '').trim()) && !job.form?.copySourceJobId && !Object.values(job.publications || {}).some(p=>['running','uncertain','done'].includes(p.status));
+}
+const maxResumes=3;
+function resumeInfo(job,busy){
+  const count=Math.min(maxResumes,Math.max(0,Number(job.resumeCount)||0));
+  const unsafe=Object.values(job.publications || {}).some(p=>['running','uncertain','done'].includes(p.status));
+  const eligible=job.status==='failed' && !unsafe && count<maxResumes;
+  const phase=job.failurePhase || (job.checkpoint?.imageCheckpoint?'image':'research');
+  const stage=job.result?.publishable===true?'발행':({research:'자료 조사',title_duplicate:'주제 선정',writer:'본문 작성',humanizer:'문장 다듬기',main:'원고 검수',main_review:'원고 검수',imageStyle:'이미지 스타일',image:'이미지'}[phase] || '글 작성');
+  return {eligible,available:eligible && !busy,count,remaining:maxResumes-count,stage,blocked:unsafe?'발행 상태가 불확실하거나 완료되어 확인이 필요합니다':count>=maxResumes?'재시도 3회 소진':busy?'목록 실행 종료 후 가능':''};
+}
 class Controller{
-  constructor(store,bridge){this.store=store;this.bridge=bridge;this.scheduler=new SchedulerPool(store,id=>this.execute(id));this.codexAuth=new (require('./codexAuth').CodexAuth)();}
+  constructor(store,bridge){this.store=store;this.bridge=bridge;this.scheduler=new SchedulerPool(store,id=>this.execute(id));this.codexAuth=new (require('./codexAuth').CodexAuth)();this.runningJobs=new Map();}
   snapshot(){
     const d=this.store.data;
     const counts=new Map(),recent=[];
@@ -39,7 +52,7 @@ class Controller{
     return {category:name,categoryId:remote?.id || saved?.remoteId || ''};
   }
   itemForms(accountId,preferences){
-    return this.store.data.items.filter(i=>i.accountId===accountId && !i.archivedAt && !i.pendingJobId && !i.blockedJobId).map(i=>{
+    return this.store.data.items.filter(i=>i.accountId===accountId && !i.archivedAt && i.enabled!==false && !i.pendingJobId && !i.blockedJobId).map(i=>{
       const account=this.store.account(i.accountId);
       return {...this.form(account,{name:i.category,remoteId:i.categoryId,keyword:i.keyword,allowRewrite:i.allowRewrite===true,preferredTone:i.preferredTone,publishPurpose:i.publishPurpose,excludedTopics:i.excludedTopics,articleMinCharacters:i.articleMinCharacters,articleMaxCharacters:i.articleMaxCharacters,writingNotes:i.writingNotes,searchChannel:i.searchChannel,freshnessLevel:i.freshnessLevel,trustBlogAsSource:i.trustBlogAsSource,narrativeMode:i.narrativeMode,evidenceMode:i.evidenceMode},{...preferences,userWritingPrompt:i.userWritingPrompt}),itemId:i.id,...(i.kind==='article_copy'?{copySourceJobId:i.sourceJobId,copySourceAccountId:i.sourceAccountId}: {})};
     });
@@ -60,6 +73,7 @@ class Controller{
   }
   async execute(id){
     const job=this.store.job(id);
+    const aborter=new AbortController();this.runningJobs.set(job.form.accountId,aborter);
     this.store.patchJob(id,{status:'generating',error:''});
     try{
       if(job.form.copySourceJobId){
@@ -67,7 +81,8 @@ class Controller{
         if(source.form.accountId!==job.form.copySourceAccountId || !source.result?.publishable || !source.result.article?.trim())throw Error('불러온 원고의 출처를 확인할 수 없습니다.');
         this.store.patchJob(id,{result:structuredClone(source.result),title:source.title || source.result.title,status:'ready',copiedFromJobId:source.id});
       }else if(!job.result || job.result.publishable===false){
-        const result=await require('./generation').generate(this.store,job);
+        const result=await require('./generation').generate(this.store,job,aborter.signal);
+        aborter.signal.throwIfAborted();
         this.store.patchJob(id,{result,title:result.title,status:result.publishable?'ready':'failed'});
       }
       if(job.result.publishable===false){const reason=(job.result.notes || []).join('\n') || '이미지 확인에 실패했습니다.';this.store.patchJob(id,{status:'failed',error:reason});throw Error(reason);}
@@ -77,13 +92,13 @@ class Controller{
       this.record(job);
     }catch(error){
       const reason=[error.message,error.codexExecutionDetail].filter(Boolean).join('\n').slice(0,4000);
-      if(job.status!=='uncertain')this.store.patchJob(id,{status:error.code==='PUBLISH_UNCERTAIN'?'uncertain':error.code==='NO_NEW_TOPIC'?'skipped':'failed',error:reason});
+      if(job.status!=='uncertain')this.store.patchJob(id,{status:error.code==='PUBLISH_UNCERTAIN'?'uncertain':error.code==='NO_NEW_TOPIC'?'skipped':'failed',error:reason,failurePhase:error.failurePhase || (job.checkpoint?.imageCheckpoint?'image':'research')});
       if(job.form.copySourceJobId){
         const q=this.store.data.queues?.[job.form.accountId];if(q?.forms)q.forms=q.forms.filter(f=>f.itemId!==job.form.itemId);
         this.releaseCopyItem(job,job.status==='uncertain');
       }
       this.store.event(id,reason,error.code==='NO_NEW_TOPIC'?'warn':'error');throw error;
-    }
+    }finally{if(this.runningJobs.get(job.form.accountId)===aborter)this.runningJobs.delete(job.form.accountId);}
   }
   record(job){
     const row={id:job.id,account_id:job.form.accountId,platform:job.form.platform || 'naver',blog_id:job.form.blogId,title:job.title,category:job.form.category,status:job.status==='done'?(job.form.mode==='draft'?'draft_saved':'success'):'generated',create_at:job.createdAt,topic_thesis:job.research?.topicThesis || '',topic_lane:job.research?.topicLane || ''};
@@ -114,7 +129,7 @@ class Controller{
   async run(action,args={}){
     const d=this.store.data;
     if(action==='snapshot')return this.snapshot();
-    if(action==='job.get')return this.store.job(args.id);
+    if(action==='job.get'){const job=this.store.job(args.id);return {...job,canResumeImages:canResumeImages(job),resume:resumeInfo(job,this.busy(job.form?.accountId))};}
     if(action==='job.library'){
       this.store.account(args.accountId);const source=this.store.account(args.sourceAccountId);
       if(source.id===args.accountId)throw Error('다른 블로그를 선택하세요.');
@@ -221,6 +236,7 @@ class Controller{
       const item={id:prior?.id || crypto.randomUUID(),accountId:a.id,category,categoryId:/^\d+$/.test(String(args.categoryId || ''))?String(args.categoryId):'',keyword,allowRewrite:args.allowRewrite===true,publishPurpose:text(args.publishPurpose),preferredTone:text(args.preferredTone),excludedTopics:text(args.excludedTopics),userWritingPrompt,writingNotes,articleMinCharacters,articleMaxCharacters,searchChannel:['blog','web','news'].includes(args.searchChannel)?args.searchChannel:'blog',freshnessLevel:['auto','low','medium','high'].includes(args.freshnessLevel)?args.freshnessLevel:'auto',...writingPolicy,updatedAt:new Date().toISOString()};
       if(prior)Object.assign(prior,item);else d.items.push(item);this.store.save();return item;
     }
+    if(action==='item.enabled'){const item=d.items.find(i=>i.id===args.id && i.accountId===args.accountId && !i.archivedAt);if(!item)throw Error('작성 아이템을 찾지 못했습니다.');if(this.busy(item.accountId))throw Error('이 블로그의 작업이 끝난 뒤 변경하세요.');item.enabled=args.enabled===true;this.store.save();return true;}
     if(action==='item.remove'){
       const item=d.items.find(i=>i.id===args.id && !i.archivedAt);if(!item)throw Error('작성 아이템을 찾지 못했습니다.');if(this.busy(item.accountId))throw Error('이 블로그의 현재 작업이 끝난 뒤 아이템을 삭제하세요.');
       if(item.kind==='article_copy')d.items=d.items.filter(i=>i!==item);else item.archivedAt=new Date().toISOString();this.store.save();return true;
@@ -276,18 +292,34 @@ class Controller{
       return {ids:this.scheduler.start(account.id,forms,p)};
     }
     if(action==='queue.stop'){this.store.account(args.accountId);this.scheduler.stop(args.accountId);return true;}
+    if(action==='queue.stop.now'){
+      const account=this.store.account(args.accountId);this.scheduler.stop(account.id);
+      const current=this.runningJobs.get(account.id);if(current)current.abort(Object.assign(new Error('사용자가 작업을 즉시 중지했습니다.'),{code:'JOB_CANCELLED'}));
+      this.bridge.cancelAccount(account.id);return true;
+    }
+    if(action==='cache.clear'){
+      const account=this.store.account(args.accountId);if(this.busy(account.id))throw Error('이 블로그의 작업이 끝난 뒤 캐시를 삭제하세요.');
+      let count=0;
+      for(const job of d.jobs){if(job.form?.accountId!==account.id || job.status!=='failed' || !job.checkpoint || Object.values(job.publications || {}).some(p=>['running','uncertain','done'].includes(p.status)))continue;delete job.checkpoint;delete job.imageProgress;count++;}
+      this.store.save();return {count};
+    }
     if(action==='job.publish'){
       const j=this.store.job(args.id);if(this.busy(j.form.accountId))throw Error('이 블로그의 현재 작업이 끝난 뒤 발행하세요.');if(j.status!=='ready')throw Error('발행 대기 원고를 선택하세요.');
       if((j.form.platform || 'naver')==='tistory' && args.mode==='draft')throw Error('티스토리 임시저장은 지원하지 않습니다. 원고 확인 또는 발행을 선택하세요.');
       j.form={...j.form,mode:args.mode==='draft'?'draft':'publish',publishVisibility:args.mode==='draft'?'draft':j.form.publishVisibility==='draft'?'private':j.form.publishVisibility};this.store.save();
       this.scheduler.runManual(j.form.accountId,()=>this.publish(j)).catch(e=>{this.store.patchJob(j.id,{status:e.code==='PUBLISH_UNCERTAIN'?'uncertain':'failed',error:e.message});this.releaseCopyItem(j,e.code==='PUBLISH_UNCERTAIN');this.store.event(j.id,e.message,'error');});return true;
     }
-    if(action==='job.publish.retry'){
+    if(action==='job.resume' || action==='job.images.resume' || action==='job.publish.retry'){
       const job=this.store.job(args.id);
-      if(this.busy(job.form.accountId))throw Error('이 블로그의 현재 작업이 끝난 뒤 다시 시도하세요.');
-      if(job.status!=='failed' || !job.result?.publishable || !String(job.result.article || '').trim() || !['publish','draft'].includes(job.form.mode))throw Error('검수가 끝난 원고의 발행 실패 작업만 이어서 시도할 수 있습니다.');
-      if(Object.values(job.publications || {}).some(p=>['running','uncertain','done'].includes(p.status)))throw Error('발행 결과가 불확실하거나 이미 완료된 기록이 있어 자동 재발행할 수 없습니다.');
-      this.scheduler.runManual(job.form.accountId,()=>this.publish(job)).catch(error=>{this.store.patchJob(job.id,{status:error.code==='PUBLISH_UNCERTAIN'?'uncertain':'failed',error:error.message});this.store.event(job.id,error.message,'error');});
+      const info=resumeInfo(job,this.busy(job.form.accountId));
+      if(!info.available)throw Error(info.blocked || '실패한 작업만 이어서 시도할 수 있습니다.');
+      if(action==='job.images.resume' && !canResumeImages(job))throw Error('검수된 원고와 이미지 재개 기록을 확인하세요.');
+      if(action==='job.publish.retry' && (!job.result?.publishable || !String(job.result.article || '').trim()))throw Error('검수가 끝난 원고의 발행 실패 작업만 이어서 시도할 수 있습니다.');
+      this.store.account(job.form.accountId);
+      if(info.stage==='발행' && !['publish','draft'].includes(job.form.mode))throw Error('발행 설정을 확인하세요.');
+      this.store.patchJob(job.id,{status:info.stage==='발행'?'ready':'generating',error:'',resumeCount:info.count+1});
+      this.store.event(job.id,`이어하기 ${info.count+1}/${maxResumes} · ${info.stage} 단계부터 다시 시도합니다.`,'info');
+      this.scheduler.runManual(job.form.accountId,()=>info.stage==='발행'?this.publish(job):this.execute(job.id)).catch(error=>{if(info.stage==='발행'){this.store.patchJob(job.id,{status:error.code==='PUBLISH_UNCERTAIN'?'uncertain':'failed',error:error.message});this.store.event(job.id,error.message,'error');}});
       return true;
     }
     if(action==='job.archive'){const job=this.store.job(args.id);if(this.busy(job.form.accountId))throw Error('이 블로그의 작업 종료 후 보관하세요.');this.store.patchJob(args.id,{status:'archived'});this.releaseCopyItem(job);return true;}

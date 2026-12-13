@@ -73,6 +73,14 @@ test('Windows npm bundle is launched through Node without a command shell',async
   await gemini.request({custom:commandPath,apiKey:'test-key',prompt:'OK'},spawnFake);
 });
 
+test('cancelling a running Gemini request terminates the child and reports cancellation',async()=>{
+  const aborter=new AbortController();let killed=false;
+  function spawnFake(){const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{killed=true;};return child;}
+  const result=gemini.request({custom:__filename,apiKey:'test-key',prompt:'OK',signal:aborter.signal},spawnFake);
+  aborter.abort(new Error('사용자가 중지했습니다.'));
+  await assert.rejects(result,/중지/);assert.equal(killed,true);
+});
+
 test('API key verification uses a short model-list request without sending a prompt',async()=>{
   let requestOptions;
   function requestFake(options,callback){

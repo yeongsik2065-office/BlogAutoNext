@@ -26,8 +26,13 @@ function mergeSearchResults(fresh=[],previous=[]){
   for(const source of [...previous,...fresh])unique.set(canonicalUrl(source.url),source);
   return [...unique.values()].map(source=>({...source,sourceId:'source-'+crypto.createHash('sha256').update(canonicalUrl(source.url)).digest('hex').slice(0,16)}));
 }
+function abortable(promise,signal){
+  if(!signal)return promise;
+  signal.throwIfAborted();
+  return new Promise((resolve,reject)=>{const abort=()=>{cleanup();reject(signal.reason);};const cleanup=()=>signal.removeEventListener('abort',abort);signal.addEventListener('abort',abort,{once:true});if(signal.aborted)return abort();Promise.resolve(promise).then(value=>{cleanup();resolve(value);},error=>{cleanup();reject(error);});});
+}
 
-async function generate(store,job){
+async function generate(store,job,signal){
   const account=store.account(job.form.accountId),form={...job.form,...normalizeWritingPolicy(job.form)};
   if(account.blogId!==form.blogId)throw Error('작업 생성 후 블로그 ID가 변경되었습니다. 새 작업을 만들어 주세요.');
   const jobDir=path.join(store.root,'jobs',job.id);fs.mkdirSync(jobDir,{recursive:true});
@@ -35,9 +40,10 @@ async function generate(store,job){
   const log=(message,level='info',agent='main')=>store.event(job.id,message,level,agent);
   log(`작성 설정 · ${{explain:'설명형',persona:'역할 화자형',fiction:'가상 사례형'}[form.narrativeMode]} · 근거 ${{practical:'실용',standard:'표준',strict:'엄격',source:'원문 중심'}[form.evidenceMode]}`);
   const context=createRetrievalContext();
-  const directSources=mergeSearchResults(await fetchExplicitBlogSources(form,log,{context}),[]);
+  const directSources=mergeSearchResults(await abortable(fetchExplicitBlogSources(form,log,{context}),signal),[]);
   const history=store.data.history.filter(h=>h.account_id===account.id || (!h.account_id && (account.platform || 'naver')==='naver' && h.blog_id===account.blogId));
-  const options={...form,geminiApiKey:store.data.preferences.geminiApiKey,referenceImages,jobDir,runtimeRoot:store.root,topicMode:'auto',topic:form.keyword,
+  signal?.throwIfAborted();
+  const options={...form,signal,geminiApiKey:store.data.preferences.geminiApiKey,referenceImages,jobDir,runtimeRoot:store.root,topicMode:'auto',topic:form.keyword,
     codexCmdPath:resolveCodexCmdPath(form.codexCmdPath || ''),generationCheckpoint:job.checkpoint || null,
     currentDateLabel:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date()),
     keywordLanes:keywordPlan(form.keyword,history).lanes,recommendedKeywordLanes:keywordPlan(form.keyword,history).recommended,
@@ -61,13 +67,13 @@ async function generate(store,job){
         researchGuidance:[form.userWritingPrompt,research.topicThesis,...(research.mustCover || [])].filter(Boolean).join(' '),
         currentDate:options.currentDateLabel,primaryProvider:form.primarySearchProvider || 'naver',fallbackProvider:form.fallbackSearchProvider || 'google',
         searchQueries:research.searchQueries || [],verificationQueries:research.verificationQueries || [],evidenceRequests:research.evidenceRequests || [],searchNeed:research.searchNeed};
-      const fresh=await retrieveResearch(searchOptions,log,{context});
+      signal?.throwIfAborted();const fresh=await abortable(retrieveResearch(searchOptions,log,{context}),signal);signal?.throwIfAborted();
       const searchResults=mergeSearchResults(fresh,searchContext.previousSearchResults || []);
       return {searchResults,sourceQuality:summarizeSourceQuality(searchResults,'auto',searchOptions)};
     }
   };
-  const result=await runCodexGeneration(options,log);
-  if(result.status!=='success')throw Object.assign(new Error(result.failureReason || '글 생성 조건을 충족하지 못했습니다.'),result.status==='duplicate_retry'?{code:'NO_NEW_TOPIC'}:{});
+  const result=await runCodexGeneration(options,log);signal?.throwIfAborted();
+  if(result.status!=='success')throw Object.assign(new Error(result.failureReason || '글 생성 조건을 충족하지 못했습니다.'),{failurePhase:result.failurePhase},result.status==='duplicate_retry'?{code:'NO_NEW_TOPIC'}:{});
   const normalized=normalizeAgentResult({runtimeRoot:store.root,jobDir,topic:result.title,result,includeTitleImage:form.includeTitleImage,maxBodyImages:form.maxBodyImages});
   return {...result,...normalized,publishable:result.publishable!==false && !normalized.imageWarnings?.length};
 }

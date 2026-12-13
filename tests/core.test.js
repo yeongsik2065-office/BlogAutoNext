@@ -29,11 +29,71 @@ test('publication retry is offered only for a preserved approved draft with a kn
   assert.equal(called,1);
   store.patchJob(job.id,{publications:{naver:{status:'uncertain'}}});
   await assert.rejects(controller.run('job.publish.retry',{id:job.id}),/불확실/);
-  store.patchJob(job.id,{publications:{},result:{article:'작성 중 원고',publishable:false}});
+  store.patchJob(job.id,{status:'failed',publications:{},result:{article:'작성 중 원고',publishable:false}});
   await assert.rejects(controller.run('job.publish.retry',{id:job.id}),/검수가 끝난/);
   assert.equal(called,1);
 });
+test('image resume requires an approved checkpoint and blocks uncertain or completed publications',async()=>{
+  const store=new Store(temp()),controller=new Controller(store,bridge),account=await controller.run('account.save',{blogId:'image_resume'});
+  const job=store.addJob({accountId:account.id,blogId:account.blogId,mode:'generate'});
+  const checkpoint={version:2,imageCheckpoint:{version:1,title:'원고',writer:{article:'검수된 본문'},review:{status:'PASS'},images:{bodyImages:[{sequence:1,path:'saved.png',summaryVerified:true}]}}};
+  store.patchJob(job.id,{status:'failed',checkpoint,publications:{}});
+  assert.equal((await controller.run('job.get',{id:job.id})).canResumeImages,true);
+  let called=0;controller.scheduler.runManual=()=>{called++;return Promise.resolve();};
+  await controller.run('job.images.resume',{id:job.id});assert.equal(called,1);assert.equal(store.job(job.id).status,'generating');
+  store.patchJob(job.id,{status:'failed',publications:{naver:{status:'uncertain'}}});
+  assert.equal((await controller.run('job.get',{id:job.id})).canResumeImages,false);
+  await assert.rejects(controller.run('job.images.resume',{id:job.id}),/발행 상태/);
+  store.patchJob(job.id,{publications:{naver:{status:'done'}}});
+  await assert.rejects(controller.run('job.images.resume',{id:job.id}),/발행 상태/);
+});
+test('all generation failures may resume at most three times and never while the list is running',async()=>{
+  const root=temp(),store=new Store(root),controller=new Controller(store,bridge),account=await controller.run('account.save',{blogId:'resume_limit'});
+  const job=store.addJob({accountId:account.id,blogId:account.blogId,mode:'generate'});
+  store.patchJob(job.id,{status:'failed',checkpoint:{version:2,steps:{},attemptNumber:1}});
+  store.data.queues[account.id]={running:true,ids:[job.id],index:0};store.save();
+  assert.equal((await controller.run('job.get',{id:job.id})).resume.available,false);
+  await assert.rejects(controller.run('job.resume',{id:job.id}),/목록 실행 종료/);
+  store.data.queues[account.id].running=false;
+  let calls=0;controller.scheduler.runManual=()=>{calls++;return Promise.resolve();};
+  for(let i=1;i<=3;i++){await controller.run('job.resume',{id:job.id});assert.equal(store.job(job.id).resumeCount,i);store.patchJob(job.id,{status:'failed'});}
+  const reopened=new Store(root),again=new Controller(reopened,bridge);assert.equal((await again.run('job.get',{id:job.id})).resume.remaining,0);
+  await assert.rejects(again.run('job.resume',{id:job.id}),/3회 소진/);assert.equal(calls,3);
+});
+test('resuming a failed job does not restart its completed queue and blocks a new list while active',async()=>{
+  const store=new Store(temp()),controller=new Controller(store,bridge),account=await controller.run('account.save',{blogId:'resume_isolated'});
+  const failed=store.addJob({accountId:account.id,blogId:account.blogId,mode:'generate'}),next=store.addJob({accountId:account.id,blogId:account.blogId,mode:'generate'});
+  store.patchJob(failed.id,{status:'failed',checkpoint:{version:2,steps:{}}});store.patchJob(next.id,{status:'done'});
+  store.data.queues[account.id]={running:false,ids:[failed.id,next.id],index:2,forms:[],reason:'완료'};store.save();
+  const previousQueue=structuredClone(store.data.queues[account.id]),jobsBefore=store.data.jobs.length;let release;const gate=new Promise(resolve=>release=resolve),called=[];
+  controller.execute=async id=>{called.push(id);await gate;store.patchJob(id,{status:'ready'});};
+  await controller.run('job.resume',{id:failed.id});
+  await until(()=>called.length===1);
+  assert.equal(controller.scheduler.activeAccounts().includes(account.id),true);
+  assert.throws(()=>controller.scheduler.start(account.id,[{accountId:account.id}],{}),/진행|발행/);
+  assert.deepEqual(called,[failed.id]);assert.deepEqual(store.data.queues[account.id],previousQueue);assert.equal(store.data.jobs.length,jobsBefore);
+  release();await until(()=>!controller.busy(account.id));
+  assert.deepEqual(store.data.queues[account.id],previousQueue);assert.equal(store.job(next.id).status,'done');assert.deepEqual(called,[failed.id]);
+});
 async function until(condition){for(let i=0;i<100;i++){if(condition())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');}
+test('disabled writing items stay in the list and are excluded from new runs after restart',async()=>{
+  const root=temp(),store=new Store(root),controller=new Controller(store,bridge),account=await controller.run('account.save',{blogId:'enabled_test'});
+  const first=await controller.run('item.save',{accountId:account.id,category:'기본',keyword:'첫 글'});
+  await controller.run('item.save',{accountId:account.id,category:'기본',keyword:'둘째 글'});
+  await controller.run('item.enabled',{id:first.id,accountId:account.id,enabled:false});
+  const reopened=new Store(root),again=new Controller(reopened,bridge);
+  assert.equal(reopened.data.items.length,2);assert.deepEqual(again.itemForms(account.id,reopened.data.preferences).map(f=>f.keyword),['둘째 글']);
+  await again.run('item.enabled',{id:first.id,accountId:account.id,enabled:true});
+  assert.equal(again.itemForms(account.id,reopened.data.preferences).length,2);
+});
+test('clearing failed resume caches retains completed jobs and original results',async()=>{
+  const s=new Store(temp()),c=new Controller(s,bridge),a=await c.run('account.save',{blogId:'cache_test'});
+  const failed=s.addJob({accountId:a.id}),done=s.addJob({accountId:a.id});
+  s.patchJob(failed.id,{status:'failed',checkpoint:{version:2,steps:{research:{}}},result:{article:'보존'}});
+  s.patchJob(done.id,{status:'done',checkpoint:{version:2},result:{article:'완료'}});
+  assert.equal((await c.run('cache.clear',{accountId:a.id})).count,1);
+  assert.equal(s.job(failed.id).checkpoint,undefined);assert.equal(s.job(failed.id).result.article,'보존');assert.ok(s.job(done.id).checkpoint);
+});
 test('restart preserves drafts, records interruption, and marks publishing uncertain',()=>{
   const root=temp(),s=new Store(root);const g=s.addJob({keyword:'test'}),p=s.addJob({keyword:'publish'}),ready=s.addJob({});
   s.patchJob(g.id,{status:'generating',checkpoint:{version:2,steps:{writer:{article:'preserve'}}}});s.patchJob(p.id,{status:'publishing',publications:{naver:{status:'running'}}});s.patchJob(ready.id,{status:'ready',result:{article:'ready draft'}});
@@ -105,7 +165,7 @@ test('item interval waits between items while full-list repeat has its own inter
 test('API keeps explicit one-shot and mini prompt in the immutable job form',async()=>{
   const s=new Store(temp()),c=new Controller(s,bridge);const a=await c.run('account.save',{blogId:'example',label:'Example'});const category=await c.run('category.save',{accountId:a.id,name:'여행',remoteId:'12',keyword:'캠핑'});
   const form=c.form(a,category,{...s.data.preferences,userWritingPrompt:'초보자에게 친근하게',mode:'draft'});assert.equal(form.userWritingPrompt,'초보자에게 친근하게');assert.equal(form.publishVisibility,'draft');assert.equal(form.categoryId,'12');assert.equal(form.repeatMode,'once');
-  const j=s.addJob(form);category.keyword='changed';assert.equal(j.form.keyword,'캠핑');s.patchJob(j.id,{status:'uncertain'});await assert.rejects(c.run('job.resume',{id:j.id}),/지원하지 않는/);await assert.rejects(c.run('job.model',{id:j.id}),/지원하지 않는/);await assert.rejects(c.run('job.verify',{id:j.id}),/지원하지 않는/);
+  const j=s.addJob(form);category.keyword='changed';assert.equal(j.form.keyword,'캠핑');s.patchJob(j.id,{status:'uncertain'});await assert.rejects(c.run('job.resume',{id:j.id}),/실패한 작업/);await assert.rejects(c.run('job.model',{id:j.id}),/지원하지 않는/);await assert.rejects(c.run('job.verify',{id:j.id}),/지원하지 않는/);
 });
 test('framing handles chunk boundaries, Korean, and multiple messages',async()=>{
   const decoder=new Decoder(),rows=[];decoder.on('data',x=>rows.push(x));const wire=Buffer.concat([encode({id:1,text:'네이버'}),encode({id:2,text:'확장'})]);

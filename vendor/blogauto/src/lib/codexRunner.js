@@ -1180,8 +1180,8 @@ function writerImageContractIssueReason(writerResult, options = {}) {
   const markers=[...String(writerResult?.article || '').matchAll(/^\[IMAGE INSERT\s*-\s*(\d+)\]\s*$/gmi)].map(m=>Number(m[1]));
   if(images.length>limit)return '요청한 이미지 한도를 초과했습니다.';
   const sequences=images.map(i=>Number(i.sequence));
-  if(new Set(sequences).size!==sequences.length || new Set(markers).size!==markers.length || markers.length!==images.length)return '이미지 번호가 중복되었거나 본문 마커와 일치하지 않습니다.';
-  if(images.some(i=>!Number.isInteger(Number(i.sequence)) || Number(i.sequence)<1 || !markers.includes(Number(i.sequence)) || !String(i.prompt || '').trim()))return '이미지 번호, 본문 위치 또는 설명을 확인해 주세요.';
+  if(new Set(sequences).size!==sequences.length || new Set(markers).size!==markers.length || markers.length!==images.length)return `이미지 번호가 중복되었거나 본문 마커와 일치하지 않습니다. 본문 번호: ${markers.join(', ') || '없음'} (${markers.length}개), 이미지 목록 번호: ${sequences.join(', ') || '없음'} (${images.length}개). 각 소제목의 표시와 목록을 일대일로 맞추세요.`;
+  if(images.some(i=>!Number.isInteger(Number(i.sequence)) || Number(i.sequence)<1 || !markers.includes(Number(i.sequence)) || !String(i.prompt || '').trim()))return `이미지 번호, 본문 위치 또는 설명을 확인해 주세요. 본문 번호: ${markers.join(', ') || '없음'}, 이미지 목록 번호: ${sequences.join(', ') || '없음'}.`;
   const sections=articleSections(writerResult?.article);
   const bodySections=sections.filter(s=>s.heading!=='참고자료');
   for(const image of images){
@@ -1258,6 +1258,7 @@ async function runCodexTask({
   agent = "main",
   imageRequest
 }) {
+  options.signal?.throwIfAborted();
   const provider=require('../../../../engine/aiProviders').providerFor(options,agent);
   if(provider==='gemini')return require('../../../../engine/gemini').runTask(arguments[0]);
   if(provider!=='codex')throw Error('지원하지 않는 AI CLI입니다: '+provider);
@@ -1438,7 +1439,7 @@ async function runCodexTask({
       "--json",
       "--skip-git-repo-check",
       ...(directOutput ? ['--output-last-message',path.join(options.jobDir,resultFileName)] : []),
-      ...(agent === "image" ? ["--sandbox", "workspace-write"] : []),
+      ...(agent === "image" ? ["--sandbox", "workspace-write", "--enable", "image_generation"] : []),
       ...referenceImageArgs(agent,options),
       ...(codexModel ? ["--model", codexModel] : []),
       "-c",
@@ -1452,13 +1453,18 @@ async function runCodexTask({
       shell: shouldRunCodexViaShell(options.codexCmdPath)
     });
 
+    const onAbort=()=>{child.kill();settle(options.signal.reason || Object.assign(new Error('작업이 중지되었습니다.'),{code:'JOB_CANCELLED'}));};
+    options.signal?.addEventListener('abort',onAbort,{once:true});
+
     let settled = false;
     const settle = (error) => {
       if (settled) return;
       settled = true;
+      options.signal?.removeEventListener('abort',onAbort);
       if (error) reject(error);
       else resolve();
     };
+    if(options.signal?.aborted){onAbort();return;}
 
     const streamBuffers = { info: "", warn: "" };
     const diagnosticLines = [];
@@ -1629,7 +1635,7 @@ async function runCodexGeneration(options, log=()=>{}) {
     stylePrompt:buildImageStylePrompt, researchPrompt:require("./generationPrompts").researchPrompt,
     researchRetry:require("./generationPrompts").researchPrompt, writerPrompt:require("./generationPrompts").writerPrompt,
     writerRetry:require("./generationPrompts").writerPrompt, reviewPrompt:require("./generationPrompts").reviewPrompt,
-    writerIssue:writerOutputIssueReason,imagePromptIssue:writerImageContractIssueReason,
+    writerIssue:writerOutputIssueReason,imagePromptIssue:writerImageContractIssueReason,normalizeImagePlan:require('./imagePlanRepair').normalizeImagePlan,
     reviewIssue:mainReviewPassIssueReason,pendingImages:pendingImageWriterResult,
     imagePrompt:buildImageWorkerPrompt,mergeImages:mergeImageWorkerAttempts,
     imageIssue:imageWorkerContractIssueReason,applyImages:mergeImageWorkerResult

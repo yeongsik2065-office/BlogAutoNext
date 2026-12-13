@@ -17,7 +17,8 @@ function verifyApiKey(apiKey,requestImpl=https.request){
     req.setTimeout?.(12000,()=>{req.destroy();finish(Error('Gemini API 연결 확인 시간이 초과됐습니다. 잠시 후 다시 시도하세요.'));});req.on('error',()=>finish(Error('Gemini API에 연결하지 못했습니다. 인터넷 연결과 방화벽 설정을 확인하세요.')));req.end();
   });
 }
-function request({custom,model='auto',apiKey='',prompt,cwd,timeout=180000},spawnProcess=spawn){
+function request({custom,model='auto',apiKey='',prompt,cwd,timeout=180000,signal},spawnProcess=spawn){
+  signal?.throwIfAborted();
   if(!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,150}$/.test(model))throw Error('Gemini 모델 이름을 확인하세요.');
   if(!String(apiKey).trim())throw Error('Gemini API 키를 입력하고 저장하세요.');
   const file=command(custom),batch=/\.(cmd|bat)$/i.test(file);
@@ -26,8 +27,10 @@ function request({custom,model='auto',apiKey='',prompt,cwd,timeout=180000},spawn
   return new Promise((resolve,reject)=>{
     const child=spawnProcess(nodeEntry?process.execPath:batch?`"${file}"`:file,[...(nodeEntry?[npmEntry]:[]),'--model',model,'--output-format','json','--skip-trust','--prompt','Follow_input'],{cwd,env:{...buildCodexEnvironment({command:file}),GEMINI_API_KEY:String(apiKey).trim(),GEMINI_DEFAULT_AUTH_TYPE:'gemini-api-key',GEMINI_CLI_TRUST_WORKSPACE:'true'},windowsHide:true,shell:batch && !nodeEntry,stdio:['pipe','pipe','pipe']});
     let output='',errorOutput='',done=false;
-    const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);error?reject(error):resolve(result);};
+    const onAbort=()=>{child.kill();finish(signal.reason || Error('작업이 중지되었습니다.'));};
+    const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',onAbort);error?reject(error):resolve(result);};
     const timer=setTimeout(()=>{child.kill();finish(Error('Gemini 응답 시간이 초과됐습니다. 저장된 원고는 유지됩니다.'));},timeout);
+    signal?.addEventListener('abort',onAbort,{once:true});if(signal?.aborted){onAbort();return;}
     child.stdout.on('data',chunk=>{output+=chunk.toString();if(output.length>4*1024*1024){child.kill();finish(Error('Gemini 응답 크기를 초과했습니다.'));}});
     child.stderr.on('data',chunk=>{errorOutput=(errorOutput+chunk.toString()).slice(-8000);});child.stdin.on('error',()=>{});child.on('error',()=>finish(Error('Gemini CLI를 실행하지 못했습니다. 경로를 확인하세요.')));
     child.on('close',code=>{if(done)return;let data;try{data=JSON.parse(output);}catch{}
@@ -55,7 +58,7 @@ async function runTask({options,prompt,promptFileName,resultFileName,agent,log=(
   if(options.referenceImages?.length){prompt=prompt.replace('do not use tools, browse, inspect files, write files, or delegate.','only read the attached reference images; do not browse, write files, or delegate.');prompt+='\nReference images:\n'+options.referenceImages.map(image=>'@'+path.relative(options.jobDir,image.path).replace(/\\/g,'/')).join('\n');}
   fs.writeFileSync(path.join(options.jobDir,promptFileName),prompt,'utf8');
   log(`Gemini · ${options.geminiModel || 'auto'} · ${agent} 시작`,'info',agent);
-  const response=await requestTask({custom:options.geminiCmdPath,model:options.geminiModel || 'auto',apiKey:options.geminiApiKey,prompt,cwd:options.jobDir});
+  const response=await requestTask({custom:options.geminiCmdPath,model:options.geminiModel || 'auto',apiKey:options.geminiApiKey,prompt,cwd:options.jobDir,signal:options.signal});
   let result;try{result=JSON.parse(response.response.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));if(!result || Array.isArray(result) || typeof result!=='object')throw Error();}catch{throw Error('Gemini 결과가 올바른 JSON 객체가 아닙니다. 이 단계의 응답 형식을 확인하세요.');}
   const totals=Object.values(response.stats?.models || {}).reduce((sum,model)=>({input:sum.input+Number(model.tokens?.input || 0),output:sum.output+Number(model.tokens?.candidates || 0)}),{input:0,output:0});
   const tokenUsage={total:totals.input+totals.output,grossTotal:totals.input+totals.output,inputTokens:totals.input,outputTokens:totals.output,cachedInputTokens:0,promptCharacters:prompt.length,estimatedPromptTokens:Math.ceil(prompt.length/3)};

@@ -62,6 +62,6 @@ class SchedulerPool {
   busy(accountId){return this.manual.has(accountId) || Boolean(this.store.data.queues?.[accountId]?.running) || Boolean(this.schedulers.get(accountId)?.active);}
   anyBusy(){return this.manual.size>0 || [...this.schedulers.values()].some(s=>s.active) || Object.values(this.store.data.queues || {}).some(q=>q?.running);}
   activeAccounts(){return [...new Set([...this.manual,...[...this.schedulers.entries()].filter(([,s])=>s.active).map(([id])=>id)])];}
-  runManual(accountId,action){if(this.busy(accountId))throw Error('이 블로그에서 진행 중인 작업이 있습니다.');this.manual.add(accountId);return this.withSlot(action).finally(()=>this.manual.delete(accountId));}
+  runManual(accountId,action){if(this.busy(accountId))throw Error('이 블로그에서 진행 중인 작업이 있습니다.');this.manual.add(accountId);return this.withSlot(action).finally(()=>{this.manual.delete(accountId);this.store.save();});}
 }
 module.exports={Scheduler,SchedulerPool};

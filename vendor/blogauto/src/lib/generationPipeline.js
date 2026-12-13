@@ -56,9 +56,10 @@ async function generateAttempt(options, log, deps) {
   const usage={total:0,grossTotal:0,inputTokens:0,cachedInputTokens:0,outputTokens:0,promptCharacters:0,agents:{},grossAgents:{},promptCharactersByAgent:{}};
   const snapshot=()=>({...usage,estimatedPromptTokens:Math.ceil(usage.promptCharacters/3)});
   const run=async(agent,prompt,file,resultFile,taskContext={})=>{
+    options.signal?.throwIfAborted();
     const result=await deps.runTask({options:effective,prompt,promptFileName:file,resultFileName:resultFile,log,agent,...taskContext,
       tokenOffset:usage.total,grossTokenOffset:usage.grossTotal,inputTokenOffset:usage.inputTokens,cachedInputTokenOffset:usage.cachedInputTokens,outputTokenOffset:usage.outputTokens,promptCharacterOffset:usage.promptCharacters,agentTokenOffset:usage.agents[agent] || 0});
-    const u=result.tokenUsage || {};
+    options.signal?.throwIfAborted();const u=result.tokenUsage || {};
     for(const key of ['total','grossTotal','inputTokens','cachedInputTokens','outputTokens','promptCharacters'])usage[key]+=Number(u[key] || 0);
     usage.agents[agent]=(usage.agents[agent] || 0)+Number(u.total || 0);usage.grossAgents[agent]=(usage.grossAgents[agent] || 0)+Number(u.grossTotal || 0);
     usage.promptCharactersByAgent[agent]=(usage.promptCharactersByAgent[agent] || 0)+Number(u.promptCharacters || 0);if(u.rateLimits)usage.rateLimits=u.rateLimits;
@@ -124,6 +125,7 @@ async function generateAttempt(options, log, deps) {
     progress(`본문 ${attempt}차 ${attempt===1?'작성':'보완'} 시작`,'info','writer');
     writer=await run('writer',attempt===1?deps.writerPrompt(params):deps.writerRetry(params,writer),attempt===1?'prompt.txt':`prompt-retry-${attempt}.txt`,'agent-result.json');
     writer=cleanPublicationUrls(writer);
+    if(deps.normalizeImagePlan){const repaired=deps.normalizeImagePlan(writer);writer=repaired.writer;if(repaired.changes.length)progress('이미지 계획 자동 정리 · '+repaired.changes.join(' · '),'info','writer');}
     const range=articleLengthRange(params);
     progress(`본문 ${attempt}차 글자수: 공백 제외 ${articleCharacterCount(writer.article)}자 · 기준 ${range.min}~${range.max}자`,'info','writer');
     const structural=reasons([deps.writerIssue(writer,params),deps.imagePromptIssue(writer,effective)]);
@@ -252,7 +254,7 @@ async function generate(options,log,deps) {
         log(`${args.agent} 완료 결과 재사용`,'info','main');
         return {...JSON.parse(JSON.stringify(recovery.steps[key])),tokenUsage:{}};
       }
-      const step={step:entry.steps.length+1,agent:args.agent,startedAt:new Date().toISOString()};entry.steps.push(step);persist();
+      const step={step:entry.steps.length+1,agent:args.agent,cacheKey:key,startedAt:new Date().toISOString()};entry.steps.push(step);persist();
       const adjusted={...args};
       for(const [offset,key] of Object.entries({tokenOffset:'total',grossTokenOffset:'grossTotal',inputTokenOffset:'inputTokens',cachedInputTokenOffset:'cachedInputTokens',outputTokenOffset:'outputTokens',promptCharacterOffset:'promptCharacters'}))adjusted[offset]=(args[offset] || 0)+totals[key];
       adjusted.agentTokenOffset=(args.agentTokenOffset || 0)+(totals.agents[args.agent] || 0);
@@ -292,12 +294,17 @@ async function generate(options,log,deps) {
           if(jobDir)fs.writeFileSync(path.join(jobDir,`search-${context.round}.json`),JSON.stringify(searchRecord,null,2));
           return payload;
         }:undefined},log,{...deps,runTask});
-    }catch(error){entry.status='execution_error';entry.reason=error.message;entry.finishedAt=new Date().toISOString();persist();error.attempts=attempts;throw error;}
+    }catch(error){entry.status='execution_error';entry.reason=error.message;entry.finishedAt=new Date().toISOString();persist();error.attempts=attempts;error.failurePhase=entry.steps.at(-1)?.agent || 'research';throw error;}
     const u=result.tokenUsage || {};
     for(const key of ['total','grossTotal','inputTokens','cachedInputTokens','outputTokens','promptCharacters'])totals[key]+=Number(u[key] || 0);
     for(const [agent,n] of Object.entries(u.agents || {}))totals.agents[agent]=(totals.agents[agent] || 0)+n;
     if(u.rateLimits)totals.rateLimits=u.rateLimits;
     Object.assign(entry,{status:result.status,phase:result.failurePhase || '',verdict:result.researchTitleResult?.status || '',reason:result.failureReason || '',title:result.researchTitleResult?.finalTitle || result.title,tokenUsage:u,finishedAt:new Date().toISOString()});persist();
+    if(result.status!=='success'){
+      const agent={research:'research',title_duplicate:'research',writer:'writer',main_review:'main',humanizer:'humanizer'}[result.failurePhase];
+      const failedStep=agent && [...entry.steps].reverse().find(step=>step.agent===agent);
+      if(failedStep?.cacheKey){delete recovery.steps[failedStep.cacheKey];await saveRecovery();}
+    }
     if(result.status==='success')break;
     if(result.status==='duplicate_retry'){
       if(number<limit && options.topicMode==='auto'){
