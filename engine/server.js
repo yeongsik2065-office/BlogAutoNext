@@ -39,6 +39,10 @@ async function start({root=config.root,port=config.port}={}){
     if(req.url==='/health')return reply(res,200,{app:'blogauto-next',version:config.version});
     if(req.url.startsWith('/ui/')){
       if(!sameToken(req.headers.authorization,`Bearer ${access.token}`))return reply(res,401,{error:'실행 도우미 연결을 다시 시도하세요.'});
+      if(req.url==='/ui/extension-build' && req.method==='GET'){
+        const build=read(path.join(config.extension,'build-id.json'),null);
+        return reply(res,200,{result:{id:build?.id || null,active:controller.scheduler.anyBusy()}});
+      }
       if(req.url.startsWith('/ui/changes?') && req.method==='GET'){
         const since=Number(new URL(req.url,'http://localhost').searchParams.get('since'));
         if(!Number.isSafeInteger(since) || since<0)return reply(res,400,{error:'변경 기준이 올바르지 않습니다.'});

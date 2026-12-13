@@ -1,8 +1,17 @@
 const fs=require('node:fs');const path=require('node:path');const {execFileSync}=require('node:child_process');
+const crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..'),version=require('../package.json').version;
 const output=path.join(root,'dist',`BlogAutoNext-${version}-win-x64`);
 fs.mkdirSync(output,{recursive:true});
 for(const name of ['engine','extension','vendor','licenses','node_modules','extension-identity.json','package.json','NOTICE.md','LICENSE','README.md'])fs.cpSync(path.join(root,name),path.join(output,name),{recursive:true,force:true});
+// A content fingerprint detects changes even when the public version stays the same.
+const extensionDir=path.join(output,'extension'),extensionFiles=[];
+function collectExtension(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())collectExtension(file);else if(!['build-id.js','build-id.json'].includes(path.relative(extensionDir,file)))extensionFiles.push(file);}}
+collectExtension(extensionDir);const hash=crypto.createHash('sha256');
+for(const file of extensionFiles.sort()){hash.update(path.relative(extensionDir,file).replaceAll('\\','/'));hash.update('\0');hash.update(fs.readFileSync(file));}
+const extensionBuildId=hash.digest('hex');
+fs.writeFileSync(path.join(extensionDir,'build-id.js'),`const EXTENSION_BUILD_ID = '${extensionBuildId}';\n`);
+fs.writeFileSync(path.join(extensionDir,'build-id.json'),JSON.stringify({id:extensionBuildId})+'\n');
 const node=process.env.BLOGAUTO_NODE_BINARY || path.join(process.env.ProgramFiles || 'C:\\Program Files','nodejs','node.exe');
 fs.copyFileSync(node,path.join(output,'node.exe'));
 const csc=path.join(process.env.WINDIR || 'C:\\Windows','Microsoft.NET','Framework64','v4.0.30319','csc.exe');

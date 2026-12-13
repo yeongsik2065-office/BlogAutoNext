@@ -7,6 +7,10 @@ test('local API authenticates, restricts origins, and blocks asset escape',async
   assert.equal((await request('snapshot',{}, {Origin:'https://attacker.invalid'})).status,403);
   assert.equal((await request('snapshot',{}, {Origin:'chrome-extension://'+'a'.repeat(32)})).status,403);
   const data=await (await request('snapshot')).json();assert.equal(data.result.preferences.repeatMode,'once');assert.ok(!JSON.stringify(data).includes(app.access.token));
+  assert.equal((await fetch(url+'/ui/extension-build')).status,401);
+  const build=()=>fetch(url+'/ui/extension-build',{headers:{Authorization:`Bearer ${app.access.token}`,Origin:ORIGIN}}).then(r=>r.json());
+  assert.deepEqual((await build()).result,{id:'development',active:false});
+  app.store.data.queues.test={running:true};assert.equal((await build()).result.active,true);delete app.store.data.queues.test;
   const revision=data.result.revision;
   assert.equal((await fetch(url+`/ui/changes?since=${revision}`)).status,401);
   const waiting=fetch(url+`/ui/changes?since=${revision}`,{headers:{Authorization:`Bearer ${app.access.token}`,Origin:ORIGIN}});

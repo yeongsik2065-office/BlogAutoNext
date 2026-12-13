@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -159,6 +161,42 @@ class Setup {
         return File.ReadAllText(Path.Combine(destination, "package.json")).Contains("\"version\": \"" + Version + "\"");
     }
 
+    static void EnsureIdle() {
+        try {
+            var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
+            string accessFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BlogAutoNext", "engine-access.json");
+            var access = json.DeserializeObject(File.ReadAllText(accessFile)) as Dictionary<string, object>;
+            if (access == null || !access.ContainsKey("token") || !(access["token"] is string)) throw new Exception();
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:46322/ui/rpc");
+            request.Proxy = null; request.Timeout = 5000; request.ReadWriteTimeout = 5000;
+            request.Method = "POST"; request.ContentType = "application/json";
+            request.Headers[HttpRequestHeader.Authorization] = "Bearer " + (string)access["token"];
+            byte[] body = Encoding.UTF8.GetBytes("{\"action\":\"snapshot\",\"args\":{}}");
+            using (Stream output = request.GetRequestStream()) output.Write(body, 0, body.Length);
+            Dictionary<string, object> result;
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (StreamReader reader = new StreamReader(response.GetResponseStream())) {
+                var envelope = json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                result = envelope != null && envelope.ContainsKey("result") ? envelope["result"] as Dictionary<string, object> : null;
+            }
+            if (result == null || !result.ContainsKey("active") || !(result["active"] is bool)) throw new Exception();
+            if ((bool)result["active"]) throw new InvalidOperationException("현재 글 작성 또는 목록 실행이 진행 중입니다. 작업을 마치거나 중지한 뒤 다시 설치해 주세요.");
+        } catch (InvalidOperationException) { throw; }
+        catch { throw new Exception("기존 도우미의 작업 상태를 확인할 수 없어 자동 종료하지 않았습니다. 확장프로그램 연결 상태를 확인한 뒤 다시 설치해 주세요."); }
+    }
+
+    static void StopIdleEngine(string destination, Action<string> update) {
+        string live = LiveVersion();
+        if (live == null) return;
+        if (live == "다른 프로그램" || live == "알 수 없음") throw new Exception("포트 46322에서 실행 중인 프로그램을 확인할 수 없어 자동 종료하지 않았습니다.");
+        update("진행 중인 글 작업을 확인하는 중입니다...");
+        EnsureIdle();
+        update("기존 실행 도우미를 종료하고 업데이트하는 중입니다...");
+        StopInstalledProcess(Path.Combine(destination, "node.exe"));
+        for (int i = 0; i < 20 && LiveVersion() != null; i++) Thread.Sleep(250);
+        if (LiveVersion() != null) throw new Exception("기존 실행 도우미를 종료하지 못했습니다. 실행 위치와 연결 상태를 확인한 뒤 다시 설치해 주세요.");
+    }
+
     static void RegisterHost(string destination) {
         string host = Path.Combine(destination, "native-host.exe");
         string manifest = Path.Combine(destination, "native-manifest.json");
@@ -184,14 +222,13 @@ class Setup {
         string signature = Version + ":" + Hex(digest);
         bool complete = Complete(destination, signature);
         string live = LiveVersion();
-        if (live != null && live != Version) throw new Exception("현재 실행 중인 BlogAuto Next " + live + "을 종료한 뒤 다시 실행해 주세요. 진행 중인 글 작업은 먼저 마쳐야 합니다.");
-        if (!complete) {
-            if (live == Version) throw new Exception("설치 파일을 복구하려면 실행 중인 도우미를 종료한 뒤 다시 실행해 주세요.");
+        if (!complete || (live != null && live != Version)) {
             update("내장 파일을 검사하는 중입니다...");
             string zip = CopyAndVerifyPayload();
             string stage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ban-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             try {
                 Directory.CreateDirectory(stage); Extract(zip, stage, update);
+                StopIdleEngine(destination, update);
                 Directory.CreateDirectory(destination); CopyFiles(stage, destination, update);
                 RegisterHost(destination);
                 File.WriteAllText(Path.Combine(destination, ".installed-payload"), signature, new UTF8Encoding(false));

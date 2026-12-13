@@ -1,4 +1,6 @@
 importScripts('automation/background.js');
+importScripts('build-id.js');
+importScripts('release-check.js');
 let nativePort=null,access=null,connecting=null;
 function connectEngine(){
   if(access)return Promise.resolve(access);
@@ -42,6 +44,8 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       try{return await engineRequest('/ui/rpc',{action:'snapshot'});}
       catch(error){if(!(error instanceof TypeError))throw error;await connectEngine();return engineRequest('/ui/rpc',{action:'snapshot'});}
     }
+    if(message.type==='next.checkUpdate')return checkExtensionUpdate();
+    if(message.type==='next.checkAppRelease')return checkAppRelease(message.currentVersion);
     if(message.type==='next.rpc')return engineRequest('/ui/rpc',{action:message.action,args:message.args || {}});
     if(message.type==='next.waitChange')return engineRequest(`/ui/changes?since=${Number(message.since || 0)}`);
     if(message.type==='next.image')return engineRequest(`/ui/image?job=${encodeURIComponent(message.id)}&index=${Number(message.index)}`);
@@ -84,5 +88,15 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     throw Error('지원하지 않는 요청입니다.');
   })().then(result=>reply({result}),e=>reply({error:e.message}));return true;
 });
+async function checkExtensionUpdate(){
+  const build=await engineRequest('/ui/extension-build');
+  if(!build || typeof build.id!=='string' || typeof build.active!=='boolean')throw Error('확장프로그램 업데이트 상태를 확인하지 못했습니다.');
+  if(build.id===EXTENSION_BUILD_ID)return 'current';
+  const state=await stored();if(build.active || busy || state.activeTask || state.pendingResult)return 'busy';
+  setTimeout(()=>chrome.runtime.reload(),250);
+  return 'reloading';
+}
+// Remove the periodic check created by earlier builds; the connection alarm remains.
+chrome.alarms.clear('extension-update-check');
 chrome.runtime.onStartup.addListener(()=>connectEngine().catch(()=>{}));
 connectEngine().catch(()=>{});

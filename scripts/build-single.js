@@ -32,7 +32,7 @@ module.exports=function buildSingle(folder,version,csc){
     zip.end();if(archiveError)throw archiveError;
   }finally{fs.closeSync(fd);}
   try{
-    execFileSync(csc,['/nologo','/codepage:65001','/target:winexe','/platform:anycpu','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/out:'+output,sourcePath],{stdio:'inherit',windowsHide:true});
+    execFileSync(csc,['/nologo','/codepage:65001','/target:winexe','/platform:anycpu','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/out:'+output,sourcePath],{stdio:'inherit',windowsHide:true});
     const archive=fs.openSync(zipPath,'r'),exe=fs.openSync(output,'a');
     try{
       const size=fs.statSync(zipPath).size,hash=crypto.createHash('sha256'),block=Buffer.allocUnsafe(1024*1024);let offset=0,read;

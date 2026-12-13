@@ -3,9 +3,20 @@ test('extension identity, native origin, permissions, and entry points agree',()
 test('distribution source includes notices and no Electron dependency',()=>{assert.ok(!JSON.stringify(require('../package.json').dependencies).includes('electron'));for(const f of ['licenses/blogauto-MIT.txt','licenses/humanizer-MIT.txt','licenses/Node-LICENSE.txt','vendor/blogauto/packages/blog-humanizer/LICENSE','NOTICE.md'])assert.ok(fs.statSync(path.join(__dirname,'..',f)).size>20);});
 test('all browser JavaScript parses without module transforms',()=>{const vm=require('node:vm');function walk(dir){for(const item of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,item.name);if(item.isDirectory())walk(file);else if(file.endsWith('.js'))new vm.Script(fs.readFileSync(file,'utf8'),{filename:file});}}walk(path.join(__dirname,'../extension'));});
 test('service worker imports together without conflicting declarations',async()=>{
-  const vm=require('node:vm'),event={addListener:()=>{}},context=vm.createContext({console,crypto:require('node:crypto').webcrypto,URL,AbortSignal,setTimeout:()=>1,clearTimeout:()=>{},setInterval:()=>1,clearInterval:()=>{},chrome:{storage:{local:{get:async()=>({})}},runtime:{id:require('../extension-identity.json').id,onStartup:event,onInstalled:event,onMessage:event,connectNative:()=>{throw Error('mock unavailable');}},alarms:{create:()=>{},onAlarm:event},tabs:{onUpdated:event},sidePanel:{setPanelBehavior:async()=>{}}}});
+  const vm=require('node:vm'),event={addListener:()=>{}},context=vm.createContext({console,crypto:require('node:crypto').webcrypto,URL,AbortSignal,setTimeout:()=>1,clearTimeout:()=>{},setInterval:()=>1,clearInterval:()=>{},chrome:{storage:{local:{get:async()=>({})}},runtime:{id:require('../extension-identity.json').id,onStartup:event,onInstalled:event,onMessage:event,connectNative:()=>{throw Error('mock unavailable');}},alarms:{create:()=>{},clear:()=>{},onAlarm:event},tabs:{onUpdated:event},sidePanel:{setPanelBehavior:async()=>{}}}});
   context.importScripts=(...names)=>{for(const name of names)vm.runInContext(fs.readFileSync(path.join(__dirname,'../extension',name),'utf8'),context,{filename:name});};
   context.importScripts('background.js');await new Promise(r=>setImmediate(r));
+});
+test('manual update check reloads only a changed, idle extension',async()=>{
+  const vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8');
+  const functionSource=source.slice(source.indexOf('async function checkExtensionUpdate()'),source.indexOf('// Remove the periodic check'));
+  let build={id:'old',active:false},local={},reloads=0;
+  const context=vm.createContext({EXTENSION_BUILD_ID:'old',engineRequest:async()=>build,stored:async()=>local,busy:false,chrome:{runtime:{reload:()=>reloads++}},setTimeout:fn=>fn()});
+  vm.runInContext(functionSource,context);
+  assert.equal(await context.checkExtensionUpdate(),'current');
+  build={id:'new',active:true};assert.equal(await context.checkExtensionUpdate(),'busy');
+  build.active=false;local={activeTask:{}};assert.equal(await context.checkExtensionUpdate(),'busy');
+  local={};assert.equal(await context.checkExtensionUpdate(),'reloading');assert.equal(reloads,1);
 });
 test('a read-only blog tab opens the editor without a stale navigation variable',async()=>{
   const vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'../extension/automation/background.js'),'utf8').split("chrome.alarms.create('connection'")[0];

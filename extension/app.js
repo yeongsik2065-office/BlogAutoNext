@@ -1,6 +1,7 @@
 const $=id=>document.getElementById(id);
 const esc=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state=null,local=null,profileTarget=null,libraryRows=[],librarySourceId='',libraryRefreshedAt=0,editingItemId='',lastAccount='',detailId='',watchGeneration=0,dragging=false,settingsInitialized=false,toastTimer,noteRows=[];
+let appRelease=null;
 const statusNames={queued:'대기',generating:'글 생성 중',ready:'원고 확인 가능',publishing:'브라우저 작성 중',done:'완료',failed:'오류 기록',uncertain:'발행 결과 불확실',skipped:'실행 안 함',archived:'보관'};
 async function send(type,extra={}){const response=await chrome.runtime.sendMessage({type,...extra});if(response?.error)throw Error(response.error);return response?.result;}
 const rpc=(action,args={})=>send('next.rpc',{action,args});
@@ -170,7 +171,8 @@ async function refresh(initial=false){
   renderAccounts();renderConnection();renderItems();renderImportAccounts();renderImportTargetCategories();renderArchived();renderArchivedAccounts();renderJobs();if(initial)loadPreferences();if(!$('import-panel').hidden && $('import-account').value && Date.now()-libraryRefreshedAt>10000)await loadLibrary().catch(e=>toast(e.message,true));
   if(detailId && $('detail-log')){const j=await rpc('job.get',{id:detailId});if(j && j.status!=='archived'){if($('job-detail').dataset.status!==j.status || $('job-detail').dataset.error!==(j.error || '') || $('job-detail').dataset.resume!==JSON.stringify(j.resume || {}))await showJob(detailId,false);else{ $('detail-route').innerHTML=routeHtml(j);renderImageProgress(j);$('detail-log').innerHTML=jobLogHtml(j.events);}}else{detailId='';$('job-detail').hidden=true;}}
 }
-async function connect(){try{await send('next.connect');profileTarget=await send('next.profileTarget').catch(()=>null);await refresh(true);watchChanges();checkCodexAuth().catch(error=>{$('codex-auth-state').textContent=error.message;});}catch(e){$('engine-dot').className='dot offline';$('engine-status').textContent='실행 도우미 연결 필요';$('setup').hidden=false;$('setup-error').textContent=e.message;}}
+async function refreshAppRelease(){const release=await send('next.checkAppRelease',{currentVersion:state?.version});appRelease=release;$('app-update').hidden=!release;if(release)$('app-update-version').textContent=`최신 ${release.version} · 현재 ${state.version}`;}
+async function connect(){try{await send('next.connect');profileTarget=await send('next.profileTarget').catch(()=>null);await refresh(true);watchChanges();refreshAppRelease().catch(()=>{});checkCodexAuth().catch(error=>{$('codex-auth-state').textContent=error.message;});}catch(e){$('engine-dot').className='dot offline';$('engine-status').textContent='실행 도우미 연결 필요';$('setup').hidden=false;$('setup-error').textContent=e.message;}}
 async function watchChanges(){
   const generation=++watchGeneration;
   let cursor=state?.revision || 0;
@@ -197,7 +199,7 @@ function syncRoleProviders(){for(const role of aiRoles){const provider=$('provid
 function setProviderVerified(provider,result){verifiedProviders[provider]=result?.status==='connected';renderAgentLevels();}
 function loadAISettings(p){$('gemini-path').value=p.geminiCmdPath || '';$('gemini-api-key').placeholder=p.geminiApiKeyStored?'저장된 API 키 사용 중 · 새 키 입력 시 교체':'AI Studio에서 만든 API 키';$('gemini-key-state').textContent=p.geminiApiKeyStored?'API 키가 저장되어 있습니다. 새 키를 입력하면 교체됩니다.':'API 키는 이 화면에서 다시 표시하지 않습니다.';const model=p.geminiModel || 'auto';if(![...$('gemini-model').options].some(o=>o.value===model))$('gemini-model').add(new Option(model,model));$('gemini-model').value=model;renderAgentLevels();}
 renderAgentLevels();
-bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('reconnect',connect);for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
+bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('app-update-download',()=>{if(appRelease?.url)return chrome.tabs.create({url:appRelease.url});});bind('reconnect',async()=>{await connect();const result=await send('next.checkUpdate');toast(result==='reloading'?'업데이트된 확장프로그램을 적용합니다.':result==='busy'?'업데이트가 있습니다. 작업을 마친 뒤 다시 연결을 눌러 적용하세요.':'연결 및 확장프로그램 업데이트 확인 완료');});for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
 $('write-account').addEventListener('change',loadAccount);$('category-select').addEventListener('change',loadCategory);$('settings-account').addEventListener('change',loadSettingsAccount);
 $('blog-platform').addEventListener('change',updatePlatformHint);
 $('import-account').addEventListener('change',()=>{$('import-category').value='';libraryRows=[];librarySourceId='';renderImportCategories();loadLibrary().catch(e=>toast(e.message,true));});
