@@ -25,8 +25,8 @@ async function checkNaverSession(options={}) {
 async function publishToNaver(options={}) {
   const bridge=getBridge(), id=accountId(options);
   const result=await bridge.request(id,'publish',{
-    title:options.title,article:options.article,titleImagePath:options.titleImagePath,
-    bodyImages:options.bodyImages || [],tags:options.tags || [], category:options.category || '',
+    title:options.title,article:options.article,titleImagePath:options.titleImagePath,endingImagePath:options.endingImagePath,itemImages:options.itemImages,
+    bodyImages:options.bodyImages || [],imageLinks:options.imageLinks || {title:'',body:[]},tags:options.tags || [], category:options.category || '',
     publishVisibility:options.publishVisibility || (options.publishPrivate===false?'public':'private'),
     publishScheduleMode:options.publishVisibility==='draft'?'now':options.publishScheduleMode || 'now',reserveAfterHours:options.reserveAfterHours || 3,
     scheduledAt:options.publishVisibility!=='draft' && options.publishScheduleMode==='reserve' ? naverScheduledAt(options.reserveAfterHours) : undefined,

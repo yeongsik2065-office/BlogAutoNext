@@ -37,13 +37,17 @@ async function generate(store,job,signal){
   if(account.blogId!==form.blogId)throw Error('작업 생성 후 블로그 ID가 변경되었습니다. 새 작업을 만들어 주세요.');
   const jobDir=path.join(store.root,'jobs',job.id);fs.mkdirSync(jobDir,{recursive:true});
   const referenceImages=prepareReferenceImages(store,jobDir,form.writingNotes || []);
+  const itemImages=structuredClone(form.itemImages || {});
+  for(const [index,slot] of [itemImages.title,itemImages.ending,...(itemImages.body || [])].entries())if(slot?.mode==='attach'){
+    const {file,meta}=require('./attachments').fileFor(store,slot.attachment?.id);const dir=path.join(jobDir,'item-images');fs.mkdirSync(dir,{recursive:true});slot.path=path.join(dir,`${index}-${meta.id}.${meta.ext}`);if(!fs.existsSync(slot.path))fs.copyFileSync(file,slot.path);
+  }
   const log=(message,level='info',agent='main')=>store.event(job.id,message,level,agent);
   log(`작성 설정 · ${{explain:'설명형',persona:'역할 화자형',fiction:'가상 사례형'}[form.narrativeMode]} · 근거 ${{practical:'실용',standard:'표준',strict:'엄격',source:'원문 중심'}[form.evidenceMode]}`);
   const context=createRetrievalContext();
   const directSources=mergeSearchResults(await abortable(fetchExplicitBlogSources(form,log,{context}),signal),[]);
   const history=store.data.history.filter(h=>h.account_id===account.id || (!h.account_id && (account.platform || 'naver')==='naver' && h.blog_id===account.blogId));
   signal?.throwIfAborted();
-  const options={...form,signal,geminiApiKey:store.data.preferences.geminiApiKey,referenceImages,jobDir,runtimeRoot:store.root,topicMode:'auto',topic:form.keyword,
+  const options={...form,itemImages,signal,geminiApiKey:store.data.preferences.geminiApiKey,referenceImages,jobDir,runtimeRoot:store.root,topicMode:'auto',topic:form.keyword,
     codexCmdPath:resolveCodexCmdPath(form.codexCmdPath || ''),generationCheckpoint:job.checkpoint || null,
     currentDateLabel:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date()),
     keywordLanes:keywordPlan(form.keyword,history).lanes,recommendedKeywordLanes:keywordPlan(form.keyword,history).recommended,
@@ -75,7 +79,8 @@ async function generate(store,job,signal){
   const result=await runCodexGeneration(options,log);signal?.throwIfAborted();
   if(result.status!=='success')throw Object.assign(new Error(result.failureReason || '글 생성 조건을 충족하지 못했습니다.'),{failurePhase:result.failurePhase},result.status==='duplicate_retry'?{code:'NO_NEW_TOPIC'}:{});
   const normalized=normalizeAgentResult({runtimeRoot:store.root,jobDir,topic:result.title,result,includeTitleImage:form.includeTitleImage,maxBodyImages:form.maxBodyImages});
-  return {...result,...normalized,publishable:result.publishable!==false && !normalized.imageWarnings?.length};
+  let endingImagePath='';if(result.endingImagePath){const source=path.resolve(result.endingImagePath),ext=path.extname(source).toLowerCase();if(!['.png','.jpg','.jpeg','.webp'].includes(ext) || !fs.existsSync(source))throw Error('마무리 이미지 파일을 확인하지 못했습니다.');const directory=path.join(jobDir,'final-images');fs.mkdirSync(directory,{recursive:true});endingImagePath=path.join(directory,'ending'+ext);if(source!==endingImagePath)fs.copyFileSync(source,endingImagePath);}
+  return {...result,...normalized,endingImagePath,publishable:result.publishable!==false && !normalized.imageWarnings?.length};
 }
 function keywordPlan(keyword,history=[]){
   const phrases=[...new Set(String(keyword || '').split(/[,\n]/).map(s=>s.replace(/\s+/g,' ').trim()).filter(Boolean))];

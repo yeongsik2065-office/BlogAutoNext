@@ -145,6 +145,7 @@ async function publish(task) {
     if(block.type==='image'){const asset=p.bodyImages.find(i=>Number(i.sequence)===block.sequence);if(asset?.index>=0)steps.push({type:'image',index:asset.index,name:asset.name || 'blog_img_'+block.sequence+'.png'});}
     else steps.push({...block,type:block.type==='section'?'quote':'paragraph'});
   }
+  if(p.endingImageIndex!==null && p.endingImageIndex!==undefined)steps.push({type:'image',index:p.endingImageIndex,name:p.endingImageName || 'blog_img_ending.png'});
   await runWriter({steps,requireEmpty:true,
     read:()=>command(tabId,'snapshot'),
     apply:async(block,anchor)=>{
@@ -158,8 +159,10 @@ async function publish(task) {
     onProgress:(done,total,type)=>type==='paragraph' && done!==total ? undefined : api('/progress',{id:task.id,message:`네이버 ${done}/${total} · ${type==='image'?'이미지':type==='quote'?'제목·섹션':'본문'} 입력 확인 완료`}),
     checkCancelled:async()=>{if((await api('/task/status',{id:task.id})).state!=='running')throw new Error('작업이 취소되었습니다. 입력한 내용은 보존됩니다.');}
   });
+  const imageLinks=p.itemImages?{title:p.itemImages.title?.url,ending:p.itemImages.ending?.url,body:(p.itemImages.body || []).map((slot,i)=>({sequence:i+1,url:slot.url})).filter(link=>link.url)}:p.imageLinks || {},configured=[...(imageLinks.title?[{name:p.titleImageName,url:imageLinks.title,label:'대표 이미지'}]:[]),...(imageLinks.ending?[{name:p.endingImageName,url:imageLinks.ending,label:'마무리 이미지'}]:[]),...(imageLinks.body || []).map(link=>({name:p.bodyImages.find(image=>Number(image.sequence)===Number(link.sequence))?.name,url:link.url,label:`본문 이미지 ${link.sequence}`}))];
+  for(const link of configured){if(!link.name)throw new Error(`${link.label}가 없어 링크를 설정할 수 없습니다.`);await command(tabId,'imageLink',{name:link.name,url:link.url});await api('/progress',{id:task.id,message:`네이버 ${link.label} 링크 설정 확인 완료`});}
   await command(tabId,'imageAi');
-  await command(tabId,'verify',{title:p.title,article:p.article,plan,titleQuote:true,requireAi:true,sectionStyle:'quotation_line',imageCount:p.bodyImages.filter(i=>i.index>=0).length+(p.titleImageIndex!==null?1:0)});
+  await command(tabId,'verify',{title:p.title,article:p.article,plan,titleQuote:true,requireAi:true,sectionStyle:'quotation_line',imageCount:p.bodyImages.filter(i=>i.index>=0).length+(p.titleImageIndex!==null?1:0)+(p.endingImageIndex!==null && p.endingImageIndex!==undefined?1:0)});
   if(p.publishVisibility==='draft')return saveNaverDraft(task);
   await command(tabId,'click',{selector:'button[data-click-area="tpb.publish"], button[class*="publish_btn__"]',skipIfSelector:'button[data-testid="seOnePublishBtn"]'}); await sleep(400);
   await command(tabId,'settings',p);

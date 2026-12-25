@@ -7,6 +7,7 @@ const {profileDataDir}=require('../vendor/blogauto/src/lib/chromeLauncher');
 function attachmentIds(value){
   const ids=new Set();
   for(const note of value?.writingNotes || [])for(const attachment of note.attachments || [])if(attachment.id)ids.add(attachment.id);
+  for(const slot of [value?.itemImages?.title,value?.itemImages?.ending,...(value?.itemImages?.body || [])])if(slot?.attachment?.id)ids.add(slot.attachment.id);
   return ids;
 }
 

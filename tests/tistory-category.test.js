@@ -14,12 +14,26 @@ test('a standalone Tistory blog uses its own category and publication route',asy
   const form=controller.itemForms(account.id,store.data.preferences)[0];
   assert.equal(item.category,'티스토리 기록');assert.equal(form.platform,'tistory');assert.equal(form.tistoryBlogId,'example');
   await checkTistorySession({tistoryBlogId:form.tistoryBlogId,category:form.category,interactiveLogin:false});
-  await publishToTistory({...form,title:'제목',article:'본문',bodyImages:[]});
+  await publishToTistory({...form,title:'제목',article:'본문',bodyImages:[],titleImagePath:'title.png',endingImagePath:'ending.png',itemImages:{title:{url:'https://example.com'}}});
   const categories=await controller.run('account.categories',{id:account.id});
   assert.equal(categories.categories[0].name,'티스토리 기록');
   assert.deepEqual(calls.slice(0,2).map(call=>call.payload.category),['티스토리 기록','티스토리 기록']);
+  assert.equal(calls[1].payload.titleImagePath,'title.png');assert.equal(calls[1].payload.endingImagePath,'ending.png');assert.equal(calls[1].payload.itemImages,undefined);assert.equal(calls[1].payload.imageLinks,undefined);
   assert.deepEqual(calls.map(call=>call.accountId),[tistoryAccount('example').id,tistoryAccount('example').id,tistoryAccount('example').id]);
   const {publishSequence}=require('../vendor/blogauto/src/lib/publishSequence');
   const called=[];await publishSequence({...form,title:'제목',article:'본문'}, {save:()=>{},naver:()=>called.push('naver'),tistory:()=>{called.push('tistory');return {published:true,url:'https://example.tistory.com/1'};}});
   assert.deepEqual(called,['tistory']);
+});
+test('Tistory publishes images and records that image links were skipped',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'blogauto-tistory-links-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const publisher=require('../vendor/blogauto/src/lib/tistoryPublisher');let sent;
+  t.mock.method(publisher,'checkTistorySession',async()=>({status:'valid'}));
+  t.mock.method(publisher,'publishToTistory',async options=>{sent=options;return {published:true,url:'https://example.tistory.com/1'};});
+  const store=new Store(root),controller=new Controller(store,{snapshot:()=>({})}),account=await controller.run('account.save',{platform:'tistory',blogId:'example'});
+  const item=await controller.run('item.save',{accountId:account.id,category:'일반',keyword:'테스트',itemImages:{title:{mode:'generate',url:'https://example.com'},ending:{mode:'generate',url:'tel:01012345678'},body:[{mode:'generate',url:'https://example.org'}]}});
+  const form=controller.itemForms(account.id,store.data.preferences)[0],job=store.addJob({...form,mode:'publish'});
+  store.patchJob(job.id,{status:'ready',result:{publishable:true,title:'제목',article:'본문',titleImagePath:'title.png',endingImagePath:'ending.png',bodyImages:[{sequence:1,path:'middle.png'}]}});
+  await controller.publish(job);
+  assert.equal(job.status,'done');assert.equal(sent.titleImagePath,'title.png');assert.equal(sent.endingImagePath,'ending.png');assert.equal(sent.bodyImages[0].path,'middle.png');
+  assert.match(job.events.map(event=>event.message).join('\n'),/이미지 링크를 제외하고 이미지를 첨부/);assert.equal(item.itemImages.title.url,'https://example.com/');
 });

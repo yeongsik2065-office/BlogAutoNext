@@ -180,12 +180,14 @@ async function generateAttempt(options, log, deps) {
   let savedImages=usableImages(resume?.images,options.jobDir);
   const checkpoint=()=>options.onImageCheckpoint?.({version:1,title:finalTitle,writer,research,review,images:savedImages,
     imageOptions:{includeTitleImage:options.includeTitleImage,maxBodyImages:options.maxBodyImages,titleImageAspectRatio:options.titleImageAspectRatio,bodyImageAspectRatio:options.bodyImageAspectRatio}});
+  const ending=effective.itemImages?.ending,needsEnding=ending && ending.mode!=='none';
   const needsImageWork=usesImages && (options.includeTitleImage!==false || writer.bodyImages?.length>0);
   const expectedImages=(options.includeTitleImage!==false?1:0)+(writer.bodyImages || []).length;
   if(needsImageWork)progress(`이미지 생성 예정 · 총 ${expectedImages}장 (대표 ${options.includeTitleImage!==false?1:0}장 · 본문 ${(writer.bodyImages || []).length}장)`);
   if(needsImageWork)await checkpoint();
   effective.accountImageStylePrompt='';
-  if(needsImageWork){
+  const needsGenerated=effective.itemImages?effective.itemImages.title?.mode==='generate' || (effective.itemImages.body || []).some(slot=>slot.mode==='generate') || ending?.mode==='generate':needsImageWork;
+  if(needsGenerated){
     try{
       effective.accountImageStylePrompt=await resolveImageStyle({
         read:options.getAccountImageStyle || (()=>options.accountImageStyle || {}),exists:fs.existsSync,log:progress,
@@ -196,7 +198,10 @@ async function generateAttempt(options, log, deps) {
   }
   let result={...writer,title:finalTitle,publishable:true};
   if(needsImageWork){
-    let images=savedImages,issue=images?deps.imageIssue(images,writer,effective):'이미지 생성 필요';
+    const config=effective.itemImages;
+    const seeded={status:'success',titleImagePath:config?.title?.mode==='attach'?config.title.path:'',titleImageVerified:config?.title?.mode==='attach',bodyImages:(writer.bodyImages || []).filter(image=>config?.body?.[Number(image.sequence)-1]?.mode==='attach').map(image=>({...image,path:config.body[Number(image.sequence)-1].path,summaryVerified:true}))};
+    let images=(seeded.titleImagePath || seeded.bodyImages.length)?deps.mergeImages(savedImages,seeded):savedImages,issue=images?deps.imageIssue(images,writer,effective):'이미지 생성 필요';
+    if(seeded.titleImagePath || seeded.bodyImages.length){savedImages=images;await checkpoint();progress(`직접 첨부 이미지 ${Number(Boolean(seeded.titleImagePath))+seeded.bodyImages.length}장 준비 완료`);}
     let haltImageWork=false;
     for(let attempt=1;attempt<=2;attempt++){
       if(images && !issue)break;
@@ -210,7 +215,8 @@ async function generateAttempt(options, log, deps) {
         progress(`${slot.label} ${attempt}차 생성 시작`);
         try{
           const resultFileName=`image-worker-result-${attempt}-${key}.json`;
-          const generated=await run('image',deps.imagePrompt({...effective,researchTitleResult:research,articleOpening:String(writer.article || '').slice(0,900),includeTitleImage,writerResult:one,finalTitle,imageRevisionFeedback:issue,resultFileName}),`image-worker-${attempt}-${key}.txt`,resultFileName,{imageRequest:{includeTitleImage,bodyImages:one.bodyImages}});
+          const slotRatio=slot.role==='title'?config?.title?.ratio:config?.body?.[Number(slot.item.sequence)-1]?.ratio;
+          const generated=await run('image',deps.imagePrompt({...effective,...(slotRatio?(includeTitleImage?{titleImageAspectRatio:slotRatio}:{bodyImageAspectRatio:slotRatio}):{}),researchTitleResult:research,articleOpening:String(writer.article || '').slice(0,900),includeTitleImage,writerResult:one,finalTitle,imageRevisionFeedback:issue,resultFileName}),`image-worker-${attempt}-${key}.txt`,resultFileName,{imageRequest:{includeTitleImage,bodyImages:one.bodyImages}});
           images=deps.mergeImages(images,usableImages(generated,options.jobDir));savedImages=images;await checkpoint();
           const ready=includeTitleImage?Boolean(images?.titleImagePath && images.titleImageVerified):Boolean(images?.bodyImages?.some(item=>Number(item.sequence)===Number(slot.item.sequence) && item.path && item.summaryVerified));
           progress(`${slot.label} ${ready?'완료 · 미리보기에 추가':'확인 필요'}`,ready?'info':'warn');
@@ -224,12 +230,20 @@ async function generateAttempt(options, log, deps) {
     result=deps.applyImages(result,images || {},effective);
     if(issue){result.publishable=false;result.notes=[...(result.notes || []),`본문은 보존했습니다. 이미지 확인 후 발행하세요: ${issue}`];log(result.notes.at(-1),'warn','image');}
   }
+  if(needsEnding && result.publishable!==false){
+    if(ending.mode==='attach')result.endingImagePath=ending.path;
+    else try{
+      progress('마무리 이미지 생성 시작');const endingWriter={title:finalTitle,article:writer.article,titleImagePrompt:`Create a closing image that concludes this article: ${finalTitle}.`,titleImageText:[],bodyImages:[]};
+      const file='image-worker-result-ending.json',generated=await run('image',deps.imagePrompt({...effective,includeTitleImage:true,maxBodyImages:0,titleImageAspectRatio:ending.ratio,writerResult:endingWriter,finalTitle,resultFileName:file}), 'image-worker-ending.txt',file,{imageRequest:{includeTitleImage:true,bodyImages:[]}});
+      const image=usableImages(generated,options.jobDir);if(!image?.titleImagePath || !image.titleImageVerified)throw Error('마무리 이미지 생성 결과를 확인하지 못했습니다.');result.endingImagePath=image.titleImagePath;progress('마무리 이미지 생성 완료');
+    }catch(error){result.publishable=false;result.notes=[...(result.notes || []),`본문은 보존했습니다. 마무리 이미지 확인 후 발행하세요: ${error.message}`];}
+  }
   return {...result,status:'success',researchTitleResult:research,mainReviewResult:review,tokenUsage:snapshot()};
 }
 async function generate(options,log,deps) {
   const restored=options.generationCheckpoint;
   if(restored && restored.version!==2)throw new Error('재개 기록 버전을 확인할 수 없습니다. 기존 작업을 취소한 뒤 다시 시작하세요.');
-  const optionKeys=['narrativeMode','evidenceMode','topic','keyword','category','topicMode','currentDateLabel','includeTitleImage','maxBodyImages','titleImageAspectRatio','bodyImageAspectRatio','articleMinCharacters','articleMaxCharacters','writingNotes','referenceImages','excludedTopics','publishPurpose','preferredTone','userWritingPrompt','freshnessLevel','searchChannel','trustBlogAsSource','keywordLanes','recommendedKeywordLanes','historyTitles','searchResults','sourceQuality'];
+  const optionKeys=['narrativeMode','evidenceMode','topic','keyword','category','topicMode','currentDateLabel','includeTitleImage','maxBodyImages','titleImageAspectRatio','bodyImageAspectRatio','itemImages','articleMinCharacters','articleMaxCharacters','writingNotes','referenceImages','excludedTopics','publishPurpose','preferredTone','userWritingPrompt','freshnessLevel','searchChannel','trustBlogAsSource','keywordLanes','recommendedKeywordLanes','historyTitles','searchResults','sourceQuality'];
   const recovery=restored?JSON.parse(JSON.stringify(restored)):{version:2,steps:{},retrievals:{},generationOptions:Object.fromEntries(optionKeys.filter(k=>options[k]!==undefined).map(k=>[k,options[k]])),attemptNumber:1};
   options={...options,...recovery.generationOptions};
   options={...options,...normalizeWritingPolicy(options)};

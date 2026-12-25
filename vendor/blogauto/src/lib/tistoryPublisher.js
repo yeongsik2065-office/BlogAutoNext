@@ -19,7 +19,7 @@ async function publishToTistory(options={}) {
   const tistoryBlogId=normalizeTistoryBlogId(options.tistoryBlogId);
   if (!tistoryBlogId) throw new Error('티스토리 발행 대상이 비어 있습니다.');
   const result=await getBridge().request(tistoryAccount(tistoryBlogId).id,'publish',{
-    tistoryBlogId,title:options.title,article:options.article,titleImagePath:options.titleImagePath,
+    tistoryBlogId,title:options.title,article:options.article,titleImagePath:options.titleImagePath,endingImagePath:options.endingImagePath,
     bodyImages:options.bodyImages || [],tags:options.tags || [],category:options.tistoryCategory || options.category || '',
     publishVisibility:options.publishVisibility==='draft' ? 'public' : options.publishVisibility || (options.publishPrivate===false?'public':'private'),
     publishScheduleMode:options.publishScheduleMode || 'now',reserveAfterHours:options.reserveAfterHours || 3,

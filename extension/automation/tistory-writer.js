@@ -11,6 +11,7 @@ function tistoryDocument(title,plan,images) {
     texts.push(block.text);
     html+=block.type==='section'?'<h2 data-ke-size="size26">'+escape(block.text)+'</h2>':'<p data-ke-size="size16">'+escape(block.text)+'</p><p>&nbsp;</p>';
   }
+  if(images.ending)html+='<p>'+images.ending+'</p>';
   return {html,texts,imageCount:Object.keys(images).length};
 }
 function reconcileTistoryCheckpoint(checkpoint,snapshot,title){
@@ -45,7 +46,7 @@ async function publishTistory(task) {
   const save=async()=>chrome.storage.local.set({tistoryCheckpoint:checkpoint});
   const check=async()=>{if((await api('/task/status',{id:task.id})).state!=='running')throw new Error('작업이 취소되었습니다. 작성 내용은 보존됩니다.');};
   await check();await command(tabId,'title',{blogId:task.blogId,text:p.title});await save();
-  const assets=[...(p.titleImageIndex!==null?[{key:'title',index:p.titleImageIndex}]:[]),...p.bodyImages.map(i=>({key:i.sequence,index:i.index}))];
+  const assets=[...(p.titleImageIndex!==null?[{key:'title',index:p.titleImageIndex}]:[]),...p.bodyImages.map(i=>({key:i.sequence,index:i.index})),...(p.endingImageIndex!==null && p.endingImageIndex!==undefined?[{key:'ending',index:p.endingImageIndex}]:[])];
   for(const asset of assets){
     if(checkpoint.images[asset.key])continue;
     await check();

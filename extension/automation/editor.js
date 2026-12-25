@@ -355,6 +355,26 @@ async function editorCommand(command, args = {}) {
     }
     throw new Error('이미지 업로드 완료를 확인하지 못했습니다.');
   }
+  if (command === 'imageLink') {
+    const matches=[...document.querySelectorAll('.se-component.se-image, .se-component[data-comp-type="image"]')].filter(image=>image.querySelector('img')?.getAttribute('alt')===args.name);
+    if(matches.length!==1)throw new Error('링크를 적용할 이미지를 정확히 찾지 못했습니다.');
+    const image=matches[0];image.scrollIntoView({block:'center'});(image.querySelector('img') || image).click();
+    const toolbar=()=>find('.se-property-toolbar-image button[data-name="image-link"]');
+    if(!await waitFor(toolbar))throw new Error('이미지 링크 버튼을 찾지 못했습니다.');
+    const open=async()=>{const button=toolbar();if(button.getAttribute('aria-expanded')!=='true')button.click();if(!await waitFor(()=>find('.se-property-toolbar-image .se-custom-layer-link-input')))throw new Error('이미지 링크 입력창을 찾지 못했습니다.');};
+    await open();let field=find('.se-property-toolbar-image .se-custom-layer-link-input');
+    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!setter)throw new Error('이미지 링크 입력을 준비하지 못했습니다.');
+    setter.call(field,String(args.url));field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
+    const confirmButton=()=>find('.se-property-toolbar-image button.se-custom-layer-link-apply-button');
+    if(!await waitFor(()=>field.value===String(args.url) && confirmButton() && !confirmButton().disabled && confirmButton().classList.contains('se-custom-layer-link-apply-button-has-url')))throw new Error('이미지 링크 확인 버튼이 활성화되지 않았습니다.');
+    confirmButton().click();
+    if(!await waitFor(()=>toolbar()?.getAttribute('aria-expanded')!=='true'))throw new Error('이미지 링크 저장이 완료되지 않았습니다.');
+    await open();field=find('.se-property-toolbar-image .se-custom-layer-link-input');
+    const actual=field.value,expected=String(args.url);let same=actual===expected;
+    if(!same && /^https?:/i.test(expected)){try{same=new URL(actual).href===new URL(expected).href;}catch{}}
+    toolbar().click();if(!same)throw new Error('저장된 이미지 링크가 요청한 주소와 다릅니다.');
+    return {ok:true};
+  }
   if (command === 'imageAi') {
     for(const image of document.querySelectorAll('.se-component.se-image, .se-component[data-comp-type="image"]')) await ensureImageAi(image);
     return {ok:true};

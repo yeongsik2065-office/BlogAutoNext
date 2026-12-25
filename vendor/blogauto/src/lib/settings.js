@@ -87,7 +87,7 @@ function normalizeSettings(settings) {
 
 function normalizeMaxBodyImages(value) {
   if (value === undefined || value === null || String(value).trim() === "") return 10;
-  return Number(value) > 0 ? 10 : 0;
+  return Math.min(10,Math.max(0,Math.floor(Number(value) || 0)));
 }
 
 function normalizeCodexModel(value) {

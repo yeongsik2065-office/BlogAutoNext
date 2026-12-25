@@ -1177,6 +1177,7 @@ function writerImageContractIssueReason(writerResult, options = {}) {
   if(options.includeTitleImage!==false && !String(writerResult?.titleImagePrompt || '').trim())return '타이틀 이미지 설명이 필요합니다.';
   const limit=normalizeMaxBodyImages(options.maxBodyImages);
   const images=Array.isArray(writerResult?.bodyImages)?writerResult.bodyImages:[];
+  if(options.itemImages && !options.itemImages.legacyAuto && images.length!==limit)return `선택한 중간 이미지 ${limit}개에 맞춰 이미지와 소제목을 작성하세요. 현재 ${images.length}개입니다.`;
   const markers=[...String(writerResult?.article || '').matchAll(/^\[IMAGE INSERT\s*-\s*(\d+)\]\s*$/gmi)].map(m=>Number(m[1]));
   if(images.length>limit)return '요청한 이미지 한도를 초과했습니다.';
   const sequences=images.map(i=>Number(i.sequence));

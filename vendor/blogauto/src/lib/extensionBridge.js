@@ -177,7 +177,7 @@ class ExtensionBridge extends EventEmitter {
     }
     this.reply(res,404,{error:'Not found'});
   }
-  assetPaths(t) { return [t.payload.titleImagePath, ...(t.payload.bodyImages || []).map(i=>i.path)].filter(Boolean); }
+  assetPaths(t) { return [t.payload.titleImagePath, ...(t.payload.bodyImages || []).map(i=>i.path),t.payload.endingImagePath].filter(Boolean); }
   updateSession(c,session) {
     if(!session || !STATES.has(session.status))return;
     const checked=Date.parse(session.checkedAt);if(!Number.isFinite(checked)||checked>Date.now()+5000||Date.now()-checked>120000)return;
@@ -188,7 +188,7 @@ class ExtensionBridge extends EventEmitter {
     Object.assign(c,{status:session.status,checkedAt:session.checkedAt,reason:String(session.reason || '').slice(0,500)});this.save();this.emit('status',c.accountId,this.snapshot(c.accountId));
   }
   publicPayload(t) {
-    const files=this.assetPaths(t); return { ...t.payload, titleImagePath:undefined, titleImageName:t.payload.titleImagePath ? path.basename(t.payload.titleImagePath) : '', titleImageIndex:t.payload.titleImagePath ? files.indexOf(t.payload.titleImagePath) : null,
+    const files=this.assetPaths(t); return { ...t.payload, titleImagePath:undefined,endingImagePath:undefined,endingImageName:t.payload.endingImagePath?path.basename(t.payload.endingImagePath):'',endingImageIndex:t.payload.endingImagePath?files.indexOf(t.payload.endingImagePath):null, titleImageName:t.payload.titleImagePath ? path.basename(t.payload.titleImagePath) : '', titleImageIndex:t.payload.titleImagePath ? files.indexOf(t.payload.titleImagePath) : null,
       bodyImages:(t.payload.bodyImages || []).map(i=>({sequence:i.sequence,index:files.indexOf(i.path),name:path.basename(i.path)})) };
   }
 }
