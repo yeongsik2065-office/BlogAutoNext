@@ -34,6 +34,14 @@ class Setup {
             }
             catch (Exception error) { File.WriteAllText(Path.Combine(Path.GetTempPath(), "BlogAutoNext-payload-check.log"), error.ToString()); return 1; }
         }
+        if (args.Length == 1 && args[0] == "--auto-update") {
+            string autoDestination = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlogAutoNext");
+            try { Install(autoDestination, text => {}); return 0; }
+            catch (Exception error) {
+                try { string logRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BlogAutoNext"); Directory.CreateDirectory(logRoot); File.AppendAllText(Path.Combine(logRoot, "auto-update.log"), DateTime.Now.ToString("s") + " " + error.Message + Environment.NewLine); } catch {}
+                return 1;
+            }
+        }
         Application.EnableVisualStyles();
         string destination = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlogAutoNext");
         Form progress = new Form { Text = "BlogAuto Next 설치", ClientSize = new Size(420, 125), StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ControlBox = false };

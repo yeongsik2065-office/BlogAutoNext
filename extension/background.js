@@ -92,9 +92,28 @@ async function checkExtensionUpdate(){
   const build=await engineRequest('/ui/extension-build');
   if(!build || typeof build.id!=='string' || typeof build.active!=='boolean')throw Error('확장프로그램 업데이트 상태를 확인하지 못했습니다.');
   if(build.id===EXTENSION_BUILD_ID)return 'current';
-  const state=await stored();if(build.active || busy || state.activeTask || state.pendingResult)return 'busy';
-  setTimeout(()=>chrome.runtime.reload(),250);
-  return 'reloading';
+  if(build.active || updateReloading)return 'busy';
+  updateReloading=true;let reloading=false;
+  try{
+    // The background pump also handles ordinary connection checks; let those
+    // finish without treating them as a writing task or starting another poll.
+    for(let i=0;busy && i<120;i++)await new Promise(resolve=>setTimeout(resolve,100));
+    if(busy)return 'busy';
+    const state=await stored(),records=[state.activeTask,state.pendingResult].filter(Boolean);
+    if(records.length){
+      if(!state.connection || records.some(record=>!record.id))return 'busy';
+      if(state.pendingResult){try{await api('/result',state.pendingResult);}catch(error){if(error.status!==404)throw error;}}
+      for(const id of new Set(records.map(record=>record.id))){
+        let task;try{task=await api('/task/status',{id});}catch(error){if(error.status!==404)throw error;task={state:'missing'};}
+        if(!['done','failed','cancelled','interrupted','expired','missing'].includes(task.state))return 'busy';
+      }
+      // Preserve recovery information before removing stale active flags.
+      const saved={};for(const record of records)saved[`updateRecovery:${record.id}:${record===state.activeTask?'task':'result'}`]=record;
+      await chrome.storage.local.set(saved);await chrome.storage.local.remove(['activeTask','pendingResult']);
+    }
+    const latest=await engineRequest('/ui/extension-build');if(latest?.active!==false)return 'busy';
+    reloading=true;setTimeout(()=>chrome.runtime.reload(),250);return 'reloading';
+  }finally{if(!reloading)updateReloading=false;}
 }
 // Remove the periodic check created by earlier builds; the connection alarm remains.
 chrome.alarms.clear('extension-update-check');

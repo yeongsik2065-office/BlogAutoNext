@@ -10,13 +10,19 @@ test('service worker imports together without conflicting declarations',async()=
 test('manual update check reloads only a changed, idle extension',async()=>{
   const vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8');
   const functionSource=source.slice(source.indexOf('async function checkExtensionUpdate()'),source.indexOf('// Remove the periodic check'));
-  let build={id:'old',active:false},local={},reloads=0;
-  const context=vm.createContext({EXTENSION_BUILD_ID:'old',engineRequest:async()=>build,stored:async()=>local,busy:false,chrome:{runtime:{reload:()=>reloads++}},setTimeout:fn=>fn()});
+  let build={id:'old',active:false},local={},reloads=0,archived={},removed=[];
+  const context=vm.createContext({EXTENSION_BUILD_ID:'old',engineRequest:async()=>build,stored:async()=>local,busy:false,updateReloading:false,api:async()=>({state:'done'}),chrome:{runtime:{reload:()=>reloads++},storage:{local:{set:async x=>Object.assign(archived,x),remove:async keys=>removed.push(...keys)}}},setTimeout:fn=>fn()});
   vm.runInContext(functionSource,context);
   assert.equal(await context.checkExtensionUpdate(),'current');
   build={id:'new',active:true};assert.equal(await context.checkExtensionUpdate(),'busy');
-  build.active=false;local={activeTask:{}};assert.equal(await context.checkExtensionUpdate(),'busy');
-  local={};assert.equal(await context.checkExtensionUpdate(),'reloading');assert.equal(reloads,1);
+  build.active=false;local={activeTask:{id:'old'},connection:{}};context.api=async()=>({state:'running'});assert.equal(await context.checkExtensionUpdate(),'busy');assert.equal(reloads,0);
+  context.api=async()=>({state:'interrupted'});assert.equal(await context.checkExtensionUpdate(),'reloading');assert.equal(reloads,1);assert.equal(archived['updateRecovery:old:task'].id,'old');assert.deepEqual(removed,['activeTask','pendingResult']);
+});
+test('a connection check may finish before an idle extension reloads, and pending results are delivered first',async()=>{
+  const vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),functionSource=source.slice(source.indexOf('async function checkExtensionUpdate()'),source.indexOf('// Remove the periodic check'));
+  let reloaded=0,actions=[];const context=vm.createContext({EXTENSION_BUILD_ID:'old',engineRequest:async()=>({id:'new',active:false}),stored:async()=>({connection:{},pendingResult:{id:'job',result:{published:true}}}),busy:true,updateReloading:false,
+    api:async(route)=>{actions.push(route);return route==='/task/status'?{state:'done'}:{ok:true};},chrome:{runtime:{reload:()=>reloaded++},storage:{local:{set:async()=>{},remove:async()=>{}}}},setTimeout:fn=>{context.busy=false;fn();}});
+  vm.runInContext(functionSource,context);assert.equal(await context.checkExtensionUpdate(),'reloading');assert.equal(reloaded,1);assert.deepEqual(actions,['/result','/task/status']);
 });
 test('a read-only blog tab opens the editor without a stale navigation variable',async()=>{
   const vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'../extension/automation/background.js'),'utf8').split("chrome.alarms.create('connection'")[0];

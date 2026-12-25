@@ -88,7 +88,8 @@ async function start({root=config.root,port=config.port}={}){
   return {store,bridge,controller,access,close:()=>bridge.stop()};
 }
 if(require.main===module)start().then(app=>{
+  const stopUpdater=require('./autoUpdate').startAutoUpdate({store:app.store,controller:app.controller,root:app.store.root,currentVersion:config.version});
   // Engine lifetime is independent of the panel and the browser's service worker.
-  for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{app.close();process.exit(0);});
+  for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{stopUpdater();app.close();process.exit(0);});
 }).catch(error=>{console.error(error.message);process.exitCode=1;});
 module.exports={start,credentials,sameToken,jsonBody,ORIGIN};

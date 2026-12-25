@@ -1,13 +1,13 @@
 importScripts('automation/naver-draft.js','automation/editor.js','automation/article-plan.js','automation/writer.js','automation/tistory.js','automation/tistory-writer.js','categories.js');
 const API = 'http://127.0.0.1:46322';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-let busy = false;
+let busy = false, updateReloading = false;
 let refreshSession = false;
 const stored = () => chrome.storage.local.get(['connection','deviceId','session','editorTab','completedEditorTab','activeTask','pendingResult','connectionError']);
 async function api(route, body = {}, override) {
   const c = override || (await stored()).connection;
   const response = await fetch(API + route, { method: 'POST', headers: { 'Content-Type':'application/json', ...(c ? {Authorization:`Bearer ${c.token}`} : {}) }, body:JSON.stringify(body), signal:AbortSignal.timeout(10000) });
-  const data = await response.json(); if (!response.ok) throw new Error(data.error || '앱 연결 오류'); return data;
+  const data = await response.json(); if (!response.ok) throw Object.assign(new Error(data.error || '앱 연결 오류'),{status:response.status}); return data;
 }
 async function frameResults(tabId, command, args = {}) {
   const results = await chrome.scripting.executeScript({target:{tabId,allFrames:true},func:editorCommand,args:[command,args]});
@@ -240,7 +240,7 @@ async function resume(task) {
   }
 }
 async function pump() {
-  if(busy)return;busy=true;let heartbeat;
+  if(busy || updateReloading)return;busy=true;let heartbeat;
   try {
     let state=await stored(); if(!state.connection)return;
     await api('/heartbeat'); heartbeat=setInterval(()=>api('/heartbeat').catch(()=>{}),20000);
