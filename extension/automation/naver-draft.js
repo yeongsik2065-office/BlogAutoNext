@@ -6,6 +6,7 @@ async function draftEditorCommand(action,args={}) {
   const find=s=>[...document.querySelectorAll(s)].find(visible);
   const title=()=>norm([...document.querySelectorAll('.se-documentTitle .se-text-paragraph')].map(e=>[...e.querySelectorAll('.__se-node')].map(n=>n.textContent).join('')).join(''));
   try {
+    if(action==='probe')return {ok:true,editorFrame:Boolean(document.querySelector('.se-documentTitle'))};
     if(action==='save'){
       if(!args.title || title()!==norm(args.title))throw new Error('임시저장할 제목이 현재 편집기와 다릅니다.');
       const button=find('button[data-click-area="tpb.save"]');
@@ -13,9 +14,11 @@ async function draftEditorCommand(action,args={}) {
       button.click();await pause(1000);
     }
     if(action==='save' || action==='verifySaved'){
-      const listButton=find('button[data-click-area="tpb*s.count"]');
-      if(!listButton)throw new Error('임시저장 목록 버튼을 찾지 못했습니다.');
-      if(!find('[aria-label="임시저장 글 보기"]'))listButton.click();
+      const panel=()=>find('[aria-label="임시저장 글 보기"], [role="dialog"][aria-label*="임시저장"]');
+      const listButton=()=>find('button[data-click-area="tpb*s.count"], button[aria-label*="임시저장"][aria-label*="보기"], button[title*="임시저장"][title*="보기"]');
+      for(let n=0;n<40 && !panel() && !listButton();n++)await pause(250);
+      if(!panel() && !listButton())throw new Error(action==='save'?'저장 버튼은 눌렀지만 임시저장 목록 버튼을 찾지 못해 저장 여부를 확인하지 못했습니다. 네이버 임시저장 목록을 확인하세요. 자동 재저장하지 않습니다.':'임시저장 목록 버튼을 찾지 못해 저장 여부를 확인하지 못했습니다. 네이버 임시저장 목록을 확인하세요. 자동 재저장하지 않습니다.');
+      if(!panel())listButton().click();
       let row;
       for(let n=0;n<40;n++){
         row=[...document.querySelectorAll('button[data-click-area="tpb*s.tlist"]')].find(e=>visible(e) && norm(e.querySelector('strong')?.textContent)===norm(args.title));
@@ -56,8 +59,7 @@ async function completeNaverDraft({title,save,verify,ready,reload,checkpoint,pau
     try{if((await ready()).ready){clean=true;break;}}catch{}
   }
   if(!clean)throw new Error('임시저장은 확인했지만 새로고침·이어쓰기 취소 후 빈 편집기를 확인하지 못했습니다. 다시 저장하지 말고 열린 화면을 확인하세요.');
-  const verified=await verify();
-  if(!verified?.saved || verified.verification!=='draft-list' || !verified.savedAt || verified.title!==title)throw new Error('새로고침 후 임시저장 목록을 확인하지 못했습니다.');
+  // The list already confirmed the title and time. A fresh editor may not expose the list button.
   return {...proof,published:false,cleanupComplete:true};
 }
 if(typeof module!=='undefined')module.exports={draftEditorCommand,reloadSavedDraftPage,completeNaverDraft};

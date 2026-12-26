@@ -8,6 +8,9 @@ function imageFormat(bytes){
   if(bytes.toString('ascii',0,4)==='RIFF' && bytes.toString('ascii',8,12)==='WEBP')return 'webp';
   return '';
 }
+function attachmentName(name){
+  return String(name || '첨부 이미지').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,255);
+}
 function upload(store,data,name){
   const match=/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(data || ''));
   if(!match)throw Error('PNG, JPEG, WEBP 이미지만 첨부할 수 있습니다.');
@@ -18,9 +21,9 @@ function upload(store,data,name){
   const id=crypto.createHash('sha256').update(bytes).digest('hex');
   const file=path.join(store.root,'attachments',id+'.'+ext);
   fs.mkdirSync(path.dirname(file),{recursive:true});if(!fs.existsSync(file))fs.writeFileSync(file,bytes,{flag:'wx'});
-  const label=String(name || '첨부 이미지').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,100);
+  const label=attachmentName(name);
   const meta={id,name:label || '첨부 이미지',mime:formats[ext],bytes:bytes.length,ext};
-  store.data.attachments[id] ||= meta;store.save();return store.data.attachments[id];
+  store.data.attachments[id] ||= meta;store.save();return meta;
 }
 function fileFor(store,id){
   if(!/^[a-f0-9]{64}$/.test(String(id || '')))throw Error('첨부 이미지를 찾을 수 없습니다.');
@@ -29,4 +32,4 @@ function fileFor(store,id){
   if(!fs.existsSync(file))throw Error('첨부 이미지 파일이 없습니다: '+meta.name);
   return {file,meta};
 }
-module.exports={upload,fileFor,imageFormat};
+module.exports={upload,fileFor,imageFormat,attachmentName};

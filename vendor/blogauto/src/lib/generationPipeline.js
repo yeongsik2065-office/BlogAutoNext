@@ -178,13 +178,20 @@ async function generateAttempt(options, log, deps) {
   }
   options.onArticleReady?.({...writer,previewStage:'approved'});
   let savedImages=usableImages(resume?.images,options.jobDir);
-  const checkpoint=()=>options.onImageCheckpoint?.({version:1,title:finalTitle,writer,research,review,images:savedImages,
-    imageOptions:{includeTitleImage:options.includeTitleImage,maxBodyImages:options.maxBodyImages,titleImageAspectRatio:options.titleImageAspectRatio,bodyImageAspectRatio:options.bodyImageAspectRatio}});
-  const ending=effective.itemImages?.ending,needsEnding=ending && ending.mode!=='none';
+  const ending=effective.itemImages?.ending,needsEnding=ending?.mode==='attach' || ending?.mode==='generate';
+  let endingImagePath=ending?.mode==='attach'?ending.path:'';
+  if(ending?.mode==='attach' && (!endingImagePath || !fs.existsSync(endingImagePath)))throw Error('첨부한 마무리 이미지 파일을 확인하지 못했습니다.');
+  const checkpoint=()=>options.onImageCheckpoint?.({version:1,title:finalTitle,writer,research,review,
+    images:endingImagePath?{...savedImages,endingImagePath}:savedImages,
+    imageOptions:{includeTitleImage:options.includeTitleImage!==false,includeEndingImage:needsEnding,maxBodyImages:options.maxBodyImages,titleImageAspectRatio:options.titleImageAspectRatio,bodyImageAspectRatio:options.bodyImageAspectRatio}});
   const needsImageWork=usesImages && (options.includeTitleImage!==false || writer.bodyImages?.length>0);
-  const expectedImages=(options.includeTitleImage!==false?1:0)+(writer.bodyImages || []).length;
-  if(needsImageWork)progress(`이미지 생성 예정 · 총 ${expectedImages}장 (대표 ${options.includeTitleImage!==false?1:0}장 · 본문 ${(writer.bodyImages || []).length}장)`);
-  if(needsImageWork)await checkpoint();
+  const expectedImages=(options.includeTitleImage!==false?1:0)+(writer.bodyImages || []).length+Number(needsEnding);
+  if(needsImageWork || needsEnding){
+    const attached=[effective.itemImages?.title,...(effective.itemImages?.body || []),ending].filter(s=>s?.mode==='attach').length;
+    progress(`이미지 준비 예정 · 총 ${expectedImages}장 (대표 ${options.includeTitleImage!==false?1:0}장 · 본문 ${(writer.bodyImages || []).length}장${needsEnding?' · 마무리 1장':''}) · 생성 ${expectedImages-attached}장 · 첨부 ${attached}장`);
+    await checkpoint();
+    if(endingImagePath)progress('마무리 이미지 직접 첨부 완료 · 미리보기에 추가');
+  }
   effective.accountImageStylePrompt='';
   const needsGenerated=effective.itemImages?effective.itemImages.title?.mode==='generate' || (effective.itemImages.body || []).some(slot=>slot.mode==='generate') || ending?.mode==='generate':needsImageWork;
   if(needsGenerated){
@@ -224,18 +231,18 @@ async function generateAttempt(options, log, deps) {
       }
       if(haltImageWork)break;
       issue=deps.imageIssue(images,writer,effective);
-      if(!issue){progress('이미지 생성 및 확인 완료');break;}
+      if(!issue){progress('대표·본문 이미지 확인 완료');break;}
       progress(`이미지 ${attempt}차 확인: ${issue}`,'warn');
     }
     result=deps.applyImages(result,images || {},effective);
     if(issue){result.publishable=false;result.notes=[...(result.notes || []),`본문은 보존했습니다. 이미지 확인 후 발행하세요: ${issue}`];log(result.notes.at(-1),'warn','image');}
   }
   if(needsEnding && result.publishable!==false){
-    if(ending.mode==='attach')result.endingImagePath=ending.path;
+    if(ending.mode==='attach')result.endingImagePath=endingImagePath;
     else try{
       progress('마무리 이미지 생성 시작');const endingWriter={title:finalTitle,article:writer.article,titleImagePrompt:`Create a closing image that concludes this article: ${finalTitle}.`,titleImageText:[],bodyImages:[]};
       const file='image-worker-result-ending.json',generated=await run('image',deps.imagePrompt({...effective,includeTitleImage:true,maxBodyImages:0,titleImageAspectRatio:ending.ratio,writerResult:endingWriter,finalTitle,resultFileName:file}), 'image-worker-ending.txt',file,{imageRequest:{includeTitleImage:true,bodyImages:[]}});
-      const image=usableImages(generated,options.jobDir);if(!image?.titleImagePath || !image.titleImageVerified)throw Error('마무리 이미지 생성 결과를 확인하지 못했습니다.');result.endingImagePath=image.titleImagePath;progress('마무리 이미지 생성 완료');
+      const image=usableImages(generated,options.jobDir);if(!image?.titleImagePath || !image.titleImageVerified)throw Error('마무리 이미지 생성 결과를 확인하지 못했습니다.');endingImagePath=image.titleImagePath;result.endingImagePath=endingImagePath;await checkpoint();progress('마무리 이미지 생성 완료 · 미리보기에 추가');
     }catch(error){result.publishable=false;result.notes=[...(result.notes || []),`본문은 보존했습니다. 마무리 이미지 확인 후 발행하세요: ${error.message}`];}
   }
   return {...result,status:'success',researchTitleResult:research,mainReviewResult:review,tokenUsage:snapshot()};

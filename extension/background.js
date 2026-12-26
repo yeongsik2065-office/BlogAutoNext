@@ -49,7 +49,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message.type==='next.rpc')return engineRequest('/ui/rpc',{action:message.action,args:message.args || {}});
     if(message.type==='next.waitChange')return engineRequest(`/ui/changes?since=${Number(message.since || 0)}`);
     if(message.type==='next.image')return engineRequest(`/ui/image?job=${encodeURIComponent(message.id)}&index=${Number(message.index)}`);
-    if(message.type==='next.imageProgress')return engineRequest(`/ui/image?job=${encodeURIComponent(message.id)}&progress=${message.slot==='title'?'title':'body'}&sequence=${Number(message.sequence || 0)}`);
+    if(message.type==='next.imageProgress')return engineRequest(`/ui/image?job=${encodeURIComponent(message.id)}&progress=${message.slot==='title'?'title':message.slot==='ending'?'ending':'body'}&sequence=${Number(message.sequence || 0)}`);
     if(message.type==='next.attachment')return engineRequest(`/ui/attachment?id=${encodeURIComponent(message.id)}`);
     if(message.type==='next.bind'){
       const state=await stored();if(state.activeTask)throw Error('현재 Chrome의 작업을 먼저 마쳐 주세요.');

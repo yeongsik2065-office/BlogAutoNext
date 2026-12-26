@@ -70,8 +70,9 @@ async function start({root=config.root,port=config.port}={}){
           const progress=q.get('progress');
           let file;
           if(progress==='title')file=job.imageProgress?.titleImagePath;
+          else if(progress==='ending')file=job.imageProgress?.endingImagePath || job.result?.endingImagePath;
           else if(progress==='body'){const sequence=Number(q.get('sequence'));if(!Number.isInteger(sequence) || sequence<1)throw Error('이미지 순서가 올바르지 않습니다.');file=job.imageProgress?.bodyImages?.find(image=>image.sequence===sequence)?.path;}
-          else{const images=[job.result?.titleImagePath,...(job.result?.bodyImages || []).map(i=>i.path || i.file || i)];const index=Number(q.get('index'));if(!Number.isInteger(index) || index<0 || index>=images.length)throw Error('이미지를 찾을 수 없습니다.');file=images[index];}
+          else{const images=[job.result?.titleImagePath,...(job.result?.bodyImages || []).map(i=>i.path || i.file || i),job.result?.endingImagePath];const index=Number(q.get('index'));if(!Number.isInteger(index) || index<0 || index>=images.length)throw Error('이미지를 찾을 수 없습니다.');file=images[index];}
           if(typeof file!=='string' || !file)throw Error('이미지가 없습니다.');
           const absolute=fs.realpathSync(file),base=fs.realpathSync(root)+path.sep;
           if(!absolute.toLowerCase().startsWith(base.toLowerCase()))throw Error('이미지 경로가 작업 폴더 밖에 있습니다.');

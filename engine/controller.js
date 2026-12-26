@@ -117,7 +117,19 @@ class Controller{
       ?await core('tistoryPublisher').checkTistorySession({tistoryBlogId:account.blogId,category:job.form.category,interactiveLogin:false})
       :await core('naverPublisher').checkNaverSession({accountId:account.id,blogId:account.blogId,interactiveLogin:false});
     if(session.status!=='valid')throw Error(session.reason || '해당 계정 Chrome의 로그인을 확인하세요.');
-    if(platform==='tistory' && ([job.form.itemImages?.title,job.form.itemImages?.ending,...(job.form.itemImages?.body || [])].some(slot=>slot?.url) || job.form.imageLinks?.title || job.form.imageLinks?.body?.some(link=>link.url)))this.store.event(job.id,'티스토리는 이미지 링크를 제외하고 이미지를 첨부합니다.','info');
+    const images=job.form.itemImages;
+    const hasLinks=[images?.title,images?.ending,...(images?.body || [])].some(slot=>slot?.url) || job.form.imageLinks?.title || job.form.imageLinks?.body?.some(link=>link.url);
+    if(['attach','generate'].includes(images?.ending?.mode) && !job.result.endingImagePath){
+      if(images.ending.mode==='generate')throw Error('마무리 이미지 생성 결과가 없습니다. 이미지 단계를 확인하세요.');
+      const {file}=require('./attachments').fileFor(this.store,images.ending.attachment?.id);
+      this.store.patchJob(job.id,{result:{...job.result,endingImagePath:file}});
+    }
+    if(job.result.endingImagePath){
+      if(!session.imageSlotsSupported)throw Error('현재 블로그의 Chrome 확장에서 마무리 이미지 지원을 확인하지 못했습니다. 원고는 보존했습니다. 해당 창에서 확장 프로그램을 새로고침하고 다시 연결한 뒤 이어하기를 눌러 주세요.');
+      this.store.event(job.id,'마무리 이미지 1장을 포함해 편집기로 전달합니다.','info');
+    }
+    if(platform==='naver' && hasLinks && !session.imageSlotsSupported)this.store.event(job.id,'이 확장에서는 이미지 링크가 적용되지 않을 수 있습니다. 글과 이미지를 계속 등록합니다.','warn');
+    if(platform==='tistory' && hasLinks)this.store.event(job.id,'티스토리는 이미지 링크를 제외하고 이미지를 첨부합니다.','info');
     this.store.patchJob(job.id,{status:'publishing'});
     try{
       const draft={...job.form,...job.result,accountId:account.id,blogId:account.blogId,platform,category:job.form.category,categoryId:job.form.categoryId,publications:job.publications};

@@ -124,13 +124,24 @@ async function verifyReservation(task) {
 }
 async function saveNaverDraft(task,resumeOnly=false) {
   const run=async action=>{
-    const results=await chrome.scripting.executeScript({target:{tabId:task.tabId},func:draftEditorCommand,args:[action,{title:task.payload.title}]});
+    // Locate the actual editor without clicking in any frame; only the one
+    // verified editor frame may perform a save or dismiss a dialog.
+    let frame;
+    for(let i=0;i<20;i++){
+      const probes=await chrome.scripting.executeScript({target:{tabId:task.tabId,allFrames:true},func:draftEditorCommand,args:['probe']});
+      const candidates=probes.filter(entry=>entry.result?.ok && entry.result.editorFrame);
+      if(candidates.length===1){frame=candidates[0].frameId;break;}
+      if(candidates.length>1)throw new Error('네이버 편집기 프레임이 여러 개라 안전하게 임시저장할 위치를 확인하지 못했습니다.');
+      await sleep(250);
+    }
+    if(frame===undefined)throw new Error('네이버 편집기 프레임을 찾지 못했습니다. 열린 글을 확인해 주세요.');
+    const results=await chrome.scripting.executeScript({target:{tabId:task.tabId,frameIds:[frame]},func:draftEditorCommand,args:[action,{title:task.payload.title}]});
     const r=results[0]?.result;if(!r?.ok)throw new Error(r?.error || '임시저장 편집기 응답 없음');return r;
   };
   await api('/stage',{id:task.id,stage:'final_publish'});
   await chrome.storage.local.set({activeTask:{...task,stage:resumeOnly?'draft_saved':'final_publish'}});
   return completeNaverDraft({title:task.payload.title,
-    save:resumeOnly?null:()=>run('save'),verify:()=>run('verifySaved'),ready:()=>run('ready'),pause:sleep,
+    save:resumeOnly?null:()=>run('save'),verify:()=>task.draftProof || run('verifySaved'),ready:()=>run('ready'),pause:sleep,
     checkpoint:async proof=>{await chrome.storage.local.set({activeTask:{...task,stage:'draft_saved',draftProof:proof}});await api('/progress',{id:task.id,message:'네이버 임시저장 목록 확인 완료 · 새로고침 후 이어쓰기 취소'});},
     reload:async()=>{await chrome.scripting.executeScript({target:{tabId:task.tabId},world:'MAIN',func:reloadSavedDraftPage});await chrome.tabs.reload(task.tabId);}
   });
@@ -145,7 +156,9 @@ async function publish(task) {
     if(block.type==='image'){const asset=p.bodyImages.find(i=>Number(i.sequence)===block.sequence);if(asset?.index>=0)steps.push({type:'image',index:asset.index,name:asset.name || 'blog_img_'+block.sequence+'.png'});}
     else steps.push({...block,type:block.type==='section'?'quote':'paragraph'});
   }
-  if(p.endingImageIndex!==null && p.endingImageIndex!==undefined)steps.push({type:'image',index:p.endingImageIndex,name:p.endingImageName || 'blog_img_ending.png'});
+  const hasEnding=Number.isInteger(p.endingImageIndex) && p.endingImageIndex>=0;
+  if(!hasEnding && ['generate','attach'].includes(p.itemImages?.ending?.mode))throw new Error('마무리 이미지가 전달되지 않아 입력을 중단했습니다. 원고와 이미지 파일을 확인하세요.');
+  if(hasEnding)steps.push({type:'image',label:'마무리 이미지',index:p.endingImageIndex,name:p.endingImageName || 'blog_img_ending.png'});
   await runWriter({steps,requireEmpty:true,
     read:()=>command(tabId,'snapshot'),
     apply:async(block,anchor)=>{
@@ -156,13 +169,22 @@ async function publish(task) {
       return command(tabId,block.type,{...block,...anchor,breakSentences:p.breakSentencesInBody});
     },
     save:checkpoint=>chrome.storage.local.set({authoringCheckpoint:{...checkpoint,blogId:task.blogId,title:p.title,taskId:task.id}}),
-    onProgress:(done,total,type)=>type==='paragraph' && done!==total ? undefined : api('/progress',{id:task.id,message:`네이버 ${done}/${total} · ${type==='image'?'이미지':type==='quote'?'제목·섹션':'본문'} 입력 확인 완료`}),
+    onProgress:(done,total,type)=>type==='paragraph' && done!==total ? undefined : api('/progress',{id:task.id,message:`네이버 ${done}/${total} · ${type==='image'?(steps[done-1].label || '이미지'):type==='quote'?'제목·섹션':'본문'} 입력 확인 완료`}),
     checkCancelled:async()=>{if((await api('/task/status',{id:task.id})).state!=='running')throw new Error('작업이 취소되었습니다. 입력한 내용은 보존됩니다.');}
   });
   const imageLinks=p.itemImages?{title:p.itemImages.title?.url,ending:p.itemImages.ending?.url,body:(p.itemImages.body || []).map((slot,i)=>({sequence:i+1,url:slot.url})).filter(link=>link.url)}:p.imageLinks || {},configured=[...(imageLinks.title?[{name:p.titleImageName,url:imageLinks.title,label:'대표 이미지'}]:[]),...(imageLinks.ending?[{name:p.endingImageName,url:imageLinks.ending,label:'마무리 이미지'}]:[]),...(imageLinks.body || []).map(link=>({name:p.bodyImages.find(image=>Number(image.sequence)===Number(link.sequence))?.name,url:link.url,label:`본문 이미지 ${link.sequence}`}))];
-  for(const link of configured){if(!link.name)throw new Error(`${link.label}가 없어 링크를 설정할 수 없습니다.`);await command(tabId,'imageLink',{name:link.name,url:link.url});await api('/progress',{id:task.id,message:`네이버 ${link.label} 링크 설정 확인 완료`});}
+  for(const link of configured){
+    let message=`네이버 ${link.label} 링크 설정 확인 완료`;
+    try{
+      if(!link.name)throw new Error('대상 이미지 이름이 없습니다.');
+      await command(tabId,'imageLink',{name:link.name,url:link.url});
+    }catch(error){
+      message=`네이버 ${link.label} 링크 적용 미확인 · ${error.message} · 이미지는 유지하고 계속 진행합니다.`;
+    }
+    await api('/progress',{id:task.id,message});
+  }
   await command(tabId,'imageAi');
-  await command(tabId,'verify',{title:p.title,article:p.article,plan,titleQuote:true,requireAi:true,sectionStyle:'quotation_line',imageCount:p.bodyImages.filter(i=>i.index>=0).length+(p.titleImageIndex!==null?1:0)+(p.endingImageIndex!==null && p.endingImageIndex!==undefined?1:0)});
+  await command(tabId,'verify',{title:p.title,article:p.article,plan,titleQuote:true,requireAi:true,sectionStyle:'quotation_line',imageCount:p.bodyImages.filter(i=>i.index>=0).length+(p.titleImageIndex!==null?1:0)+(hasEnding?1:0)});
   if(p.publishVisibility==='draft')return saveNaverDraft(task);
   await command(tabId,'click',{selector:'button[data-click-area="tpb.publish"], button[class*="publish_btn__"]',skipIfSelector:'button[data-testid="seOnePublishBtn"]'}); await sleep(400);
   await command(tabId,'settings',p);
@@ -232,7 +254,7 @@ async function resume(task) {
       try{await command(task.tabId,'preflight',{blogId:task.blogId,category:task.payload.category});}
       catch(error){return finish({id:task.id,error:error.message,code:'TISTORY_PREFLIGHT_FAILED'});}
     }
-    return finish({id:task.id,result:session});
+    return finish({id:task.id,result:{...session,imageSlotsSupported:true}});
   }
   await api('/stage',{id:task.id,stage:'writing'});await chrome.storage.local.set({activeTask:{...task,stage:'writing'}});
   try {await finish({id:task.id,result:await publish(task)});}catch(error){

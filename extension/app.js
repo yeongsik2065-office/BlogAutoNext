@@ -1,7 +1,20 @@
 const $=id=>document.getElementById(id);
 const esc=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state=null,local=null,profileTarget=null,libraryRows=[],librarySourceId='',libraryRefreshedAt=0,editingItemId='',lastAccount='',detailId='',watchGeneration=0,dragging=false,settingsInitialized=false,toastTimer,noteRows=[];
-let appRelease=null,itemImages=null;
+let appRelease=null,itemImages=null,itemDirty=false,savingItem=false,startingQueue=false;
+function setItemDirty(dirty){
+  itemDirty=dirty;
+  $('start').textContent=itemDirty?'저장 후 목록 실행':'목록 실행';
+}
+function uploadsPending(){
+  return noteRows.some(note=>uploadingNotes.has(note)) || (itemImages && [itemImages.title,itemImages.ending,...itemImages.body].some(s=>s.mode==='attach' && uploadingImages.has(s)));
+}
+function updateItemButtons(){
+  const pending=!$('item-form').hidden && uploadsPending();
+  const accountId=$('write-account').value;
+  $('save-item').disabled=Boolean(pending || savingItem || startingQueue);
+  $('start').disabled=Boolean(pending || savingItem || startingQueue || state?.activeAccounts?.includes(accountId) || state?.queues?.[accountId]?.running);
+}
 const statusNames={queued:'대기',generating:'글 생성 중',ready:'원고 확인 가능',publishing:'브라우저 작성 중',done:'완료',failed:'오류 기록',uncertain:'발행 결과 불확실',skipped:'실행 안 함',archived:'보관'};
 async function send(type,extra={}){const response=await chrome.runtime.sendMessage({type,...extra});if(response?.error)throw Error(response.error);return response?.result;}
 const rpc=(action,args={})=>send('next.rpc',{action,args});
@@ -24,7 +37,7 @@ function renderAccounts(){
   if(lastAccount!==$('write-account').value)loadAccount();
 }
 function loadAccount(){
-  lastAccount=$('write-account').value;localStorage.setItem('account',lastAccount);editingItemId='';detailId='';$('job-detail').hidden=true;$('item-form').hidden=true;
+  lastAccount=$('write-account').value;localStorage.setItem('account',lastAccount);editingItemId='';detailId='';$('job-detail').hidden=true;$('item-form').hidden=true;setItemDirty(false);
   const a=state.accounts.find(a=>a.id===lastAccount);if(!a)return;
   renderCategories();renderItems();renderConnection();renderImportAccounts();renderImportTargetCategories();loadPreferences();if(!$('import-panel').hidden)loadLibrary().catch(e=>toast(e.message,true));
 }
@@ -51,7 +64,7 @@ function loadCategory(){
 }
 function preferences(){return {...state.preferences,mode:$('mode').value,repeatMode:$('repeat').value,repeatMinutes:Number($('interval').value),itemIntervalMinutes:Number($('item-interval').value),publishVisibility:$('visibility').value,publishScheduleMode:$('schedule').value,reserveAfterHours:Number($('reserve-hours').value)};}
 function loadPreferences(){const a=state?.accounts.find(a=>a.id===$('write-account').value),p={...state.preferences,...a?.runPreferences};$('mode').value=p.mode;$('repeat').value=p.repeatMode;$('interval').value=p.repeatMinutes;$('item-interval').value=p.itemIntervalMinutes || 0;$('visibility').value=p.publishVisibility==='public'?'public':'private';$('schedule').value=p.publishScheduleMode;$('reserve-hours').value=p.reserveAfterHours;$('codex-path').value=p.codexCmdPath || '';if(p.codexModel){$('codex-model').innerHTML=option('','Codex 기본 모델')+option(p.codexModel,p.codexModel);$('codex-model').value=p.codexModel;}for(const role of ['main','research','writer','image'])$('agent-'+role).value=p.agentModels?.[role] || 'high';loadAISettings(p);toggleOptions();}
-function toggleOptions(){const tistory=state?.accounts.find(a=>a.id===$('write-account').value)?.platform==='tistory';$('mode').querySelector('[value="draft"]').disabled=tistory;if(tistory && $('mode').value==='draft')$('mode').value='generate';$('publish-options').hidden=$('mode').value!=='publish';$('reserve-field').hidden=$('schedule').value!=='reserve';$('interval-field').hidden=$('repeat').value!=='repeat';const cycleText={none:'전체 목록 한 번 실행',once:'전체 목록 바로 반복',repeat:'전체 목록 대기 후 반복'};$('run-hint').textContent=`실행 가능 아이템 ${runnableItems().length}개 · ${cycleText[$('repeat').value] || cycleText.once}`;$('start').textContent='목록 실행';}
+function toggleOptions(){const tistory=state?.accounts.find(a=>a.id===$('write-account').value)?.platform==='tistory';$('mode').querySelector('[value="draft"]').disabled=tistory;if(tistory && $('mode').value==='draft')$('mode').value='generate';$('publish-options').hidden=$('mode').value!=='publish';$('reserve-field').hidden=$('schedule').value!=='reserve';$('interval-field').hidden=$('repeat').value!=='repeat';const cycleText={none:'전체 목록 한 번 실행',once:'전체 목록 바로 반복',repeat:'전체 목록 대기 후 반복'};$('run-hint').textContent=`실행 가능 아이템 ${runnableItems().length}개 · ${cycleText[$('repeat').value] || cycleText.once}`;}
 function activeItems(){return (state?.items || []).filter(i=>i.accountId===$('write-account').value&&!i.archivedAt);}
 function runnableItems(){return activeItems().filter(i=>i.enabled!==false&&!i.pendingJobId&&!i.blockedJobId);}
 function renderItems(){
@@ -81,10 +94,50 @@ $('evidence-mode').addEventListener('change',writingSettingsHint);
 const newImageSlot=mode=>({mode,ratio:'16:9',url:''});
 function defaultItemImages(item){const p={...state.preferences,...account().runPreferences},old=item && !item.itemImages;const count=old?(p.maxBodyImages===0?0:10):3;return {title:{...newImageSlot(old && p.includeTitleImage===false?'none':'generate'),ratio:p.titleImageAspectRatio || '16:9',url:item?.imageLinks?.title || ''},ending:newImageSlot('none'),body:Array.from({length:count},(_,i)=>({...newImageSlot('generate'),ratio:p.bodyImageAspectRatio || '16:9',url:item?.imageLinks?.body?.find(link=>Number(link.sequence)===i+1)?.url || ''}))};}
 function syncItemImages(){if(!itemImages)return;for(const row of document.querySelectorAll('[data-image-slot]')){const key=row.dataset.imageSlot,slot=key==='title'||key==='ending'?itemImages[key]:itemImages.body[Number(key)];if(!slot)continue;slot.mode=row.querySelector('[data-image-mode]').value;slot.ratio=row.querySelector('[data-image-ratio]').value;slot.url=row.querySelector('[data-image-url]').value.trim();}}
-function renderItemImages(){const ratios=['16:9','1:1','4:3','3:4','9:16'];const render=(key,label,slot,off)=>`<div class="note-card" data-image-slot="${key}"><b>${label}</b><label>사용 방식<select data-image-mode>${(off?['none','generate','attach']:['generate','attach']).map(v=>option(v,{none:'사용 안 함',generate:'AI 이미지 생성',attach:'이미지 첨부'}[v])).join('')}</select></label><label data-ratio-wrap>생성 이미지 비율<select data-image-ratio>${ratios.map(v=>option(v,v)).join('')}</select></label><div data-file-wrap><input type="file" data-image-file accept="image/png,image/jpeg,image/webp"><small>${esc(slot.attachment?.name || '선택된 이미지 없음')}</small></div><label>이미지 링크<input data-image-url placeholder="https://... 또는 tel:전화번호" value="${esc(slot.url || '')}"></label></div>`;$('item-images').innerHTML=render('title','대표 이미지',itemImages.title,true)+render('ending','마무리 이미지',itemImages.ending,true);$('middle-images').innerHTML=itemImages.body.map((slot,i)=>render(String(i),`중간 이미지 ${i+1}`,slot,false)).join('');$('middle-count').value=String(itemImages.body.length);for(const row of document.querySelectorAll('[data-image-slot]')){const key=row.dataset.imageSlot,slot=key==='title'||key==='ending'?itemImages[key]:itemImages.body[Number(key)];row.querySelector('[data-image-mode]').value=slot.mode;row.querySelector('[data-image-ratio]').value=slot.ratio;row.querySelector('[data-ratio-wrap]').hidden=slot.mode!=='generate';row.querySelector('[data-file-wrap]').hidden=slot.mode!=='attach';}}
-function clearItemForm(){editingItemId='';$('item-form-title').textContent='신규 작성 설정';$('load-item').value='';$('keyword').value='';itemImages=defaultItemImages();renderItemImages();$('allow-rewrite').checked=false;noteRows=[{text:'',attachments:[]}];renderNotes();$('tone').value='';$('purpose').value='';$('excluded').value='';$('article-min').value='1800';$('article-max').value='3000';$('search-channel').value='blog';$('freshness').value='auto';$('narrative-mode').value='explain';$('evidence-mode').value='standard';writingSettingsHint();$('category-select').value='';$('category-name').value='';loadCategory();$('item-form').hidden=false;}
+const uploadingImages=new WeakMap(),uploadingNotes=new WeakSet();
+function imageSlot(key){return key==='title'||key==='ending'?itemImages[key]:itemImages.body[Number(key)];}
+function showItemFile(row,slot,preview){
+  const wrap=row.querySelector('[data-file-wrap]'),file=slot.attachment;
+  wrap.hidden=slot.mode!=='attach';
+  if(wrap.hidden)return;
+  const pending=uploadingImages.has(slot),name=wrap.querySelector('[data-image-name]'),img=wrap.querySelector('img');
+  wrap.querySelector('button').disabled=pending;
+  name.textContent=pending?uploadingImages.get(slot)+' · 준비 중…':file?.name || '선택된 파일 없음';
+  name.title=name.textContent;
+  img.hidden=true;
+  if(!file || pending)return;
+  if(preview){img.src=preview;img.hidden=false;return;}
+  send('next.attachment',{id:file.id}).then(src=>{
+    if(img.isConnected && slot.attachment===file && !uploadingImages.has(slot) && src){
+      img.src=src;img.hidden=false;
+    }
+  }).catch(()=>{if(img.isConnected && slot.attachment===file)img.hidden=true;});
+}
+function renderItemImages(){
+  const ratios=['16:9','1:1','4:3','3:4','9:16'];
+  const render=(key,label,slot,off)=>`<div class="note-card" data-image-slot="${key}"><b>${label}</b>
+    <label>사용 방식<select data-image-mode>${(off?['none','generate','attach']:['generate','attach']).map(v=>option(v,{none:'사용 안 함',generate:'AI 이미지 생성',attach:'이미지 첨부'}[v])).join('')}</select></label>
+    <label data-ratio-wrap>생성 이미지 비율<select data-image-ratio>${ratios.map(v=>option(v,v)).join('')}</select></label>
+    <div data-file-wrap hidden><input type="file" hidden data-image-file accept="image/png,image/jpeg,image/webp">
+      <button type="button" data-image-pick aria-label="${label} 파일 선택">파일 선택</button>
+      <span data-image-name aria-live="polite"></span><img hidden width="52" height="52" alt="${label} 미리보기">
+    </div>
+    <label>이미지 링크<input data-image-url placeholder="https://... 또는 tel:전화번호" value="${esc(slot.url || '')}"></label></div>`;
+  $('item-images').innerHTML=render('title','대표 이미지',itemImages.title,true)+render('ending','마무리 이미지',itemImages.ending,true);
+  $('middle-images').innerHTML=itemImages.body.map((slot,i)=>render(String(i),`중간 이미지 ${i+1}`,slot,false)).join('');
+  $('middle-count').value=String(itemImages.body.length);
+  updateItemButtons();
+  for(const row of document.querySelectorAll('[data-image-slot]')){
+    const slot=imageSlot(row.dataset.imageSlot);
+    row.querySelector('[data-image-mode]').value=slot.mode;
+    row.querySelector('[data-image-ratio]').value=slot.ratio;
+    row.querySelector('[data-ratio-wrap]').hidden=slot.mode!=='generate';
+    showItemFile(row,slot);
+  }
+}
+function clearItemForm(){setItemDirty(false);editingItemId='';$('item-form-title').textContent='신규 작성 설정';$('load-item').value='';$('keyword').value='';itemImages=defaultItemImages();renderItemImages();$('allow-rewrite').checked=false;noteRows=[{text:'',attachments:[]}];renderNotes();$('tone').value='';$('purpose').value='';$('excluded').value='';$('article-min').value='1800';$('article-max').value='3000';$('search-channel').value='blog';$('freshness').value='auto';$('narrative-mode').value='explain';$('evidence-mode').value='standard';writingSettingsHint();$('category-select').value='';$('category-name').value='';loadCategory();$('item-form').hidden=false;}
 function fillItem(item,edit=false){
-  editingItemId=edit?item.id:'';$('item-form-title').textContent=edit?'작성 아이템 수정':'불러온 내용으로 신규 작성';
+  setItemDirty(!edit);editingItemId=edit?item.id:'';$('item-form-title').textContent=edit?'작성 아이템 수정':'불러온 내용으로 신규 작성';
   const a=account(),remote=(a.remoteCategories || []).find(c=>(item.accountId===a.id && c.id===item.categoryId) || c.name===item.category),saved=(a.categories || []).find(c=>c.name===item.category);
   $('category-select').value=remote?'remote:'+remote.id:saved?'saved:'+saved.id:[...$('category-select').options].some(o=>o.value==='item:'+item.category)?'item:'+item.category:'manual';loadCategory();$('category-name').value=item.category;
   $('keyword').value=item.keyword || '';$('allow-rewrite').checked=item.allowRewrite===true;noteRows=(item.writingNotes?.length?item.writingNotes:[{text:item.userWritingPrompt || '',attachments:[]}]).map(note=>({text:note.text || '',attachments:(note.attachments || []).map(file=>({...file}))}));renderNotes();$('tone').value=item.preferredTone || '';$('purpose').value=item.publishPurpose || '';$('excluded').value=item.excludedTopics || '';$('article-min').value=item.articleMinCharacters ?? 1800;$('article-max').value=item.articleMaxCharacters ?? 3000;
@@ -93,13 +146,16 @@ function fillItem(item,edit=false){
 async function saveItem(){const v=$('category-select').value;if(!v)throw Error('카테고리를 선택하세요.');const a=account();const saved=(a.categories || []).find(c=>'saved:'+c.id===v);
   syncNotes();
   const min=Number($('article-min').value),max=Number($('article-max').value);if(!$('article-min').value || !$('article-max').value || !Number.isInteger(min) || !Number.isInteger(max) || min<500 || max>10000 || min>=max)throw Error('본문 글자수는 500~10000자 안에서 최소값보다 큰 최대값을 입력하세요.');
-  syncItemImages();const item=await rpc('item.save',{id:editingItemId || undefined,accountId:a.id,category:$('category-name').value,categoryId:v.startsWith('remote:')?v.slice(7):saved?.remoteId || '',keyword:$('keyword').value,allowRewrite:$('allow-rewrite').checked,writingNotes:noteRows,itemImages,preferredTone:$('tone').value,publishPurpose:$('purpose').value,excludedTopics:$('excluded').value,articleMinCharacters:min,articleMaxCharacters:max,searchChannel:$('search-channel').value,freshnessLevel:$('freshness').value,narrativeMode:$('narrative-mode').value,evidenceMode:$('evidence-mode').value});
-  await refresh();$('item-form').hidden=true;editingItemId='';return item;
+  syncItemImages();
+  if(uploadsPending())throw Error('이미지 첨부가 끝난 뒤 저장할 수 있습니다.');
+  const item=await rpc('item.save',{id:editingItemId || undefined,accountId:a.id,category:$('category-name').value,categoryId:v.startsWith('remote:')?v.slice(7):saved?.remoteId || '',keyword:$('keyword').value,allowRewrite:$('allow-rewrite').checked,writingNotes:noteRows,itemImages,preferredTone:$('tone').value,publishPurpose:$('purpose').value,excludedTopics:$('excluded').value,articleMinCharacters:min,articleMaxCharacters:max,searchChannel:$('search-channel').value,freshnessLevel:$('freshness').value,narrativeMode:$('narrative-mode').value,evidenceMode:$('evidence-mode').value});
+  if(!item.itemImages)throw Error('실행 도우미에서 이미지 설정을 확인하지 못했습니다. 도우미를 업데이트해 주세요.');
+  await refresh();$('item-form').hidden=true;editingItemId='';setItemDirty(false);return item;
 }
 function renderJobs(){
   const accountId=$('write-account').value,q=state.queues?.[accountId],jobs=state.jobs.filter(j=>j.form.accountId===accountId && j.status!=='archived'),active=jobs.find(j=>['generating','publishing'].includes(j.status)),accountActive=state.activeAccounts?.includes(accountId);$('job-count').textContent=jobs.length;
   $('queue-status').textContent=active?`${statusNames[active.status]} · ${active.form.category} · 창을 닫아도 작업은 유지됩니다.`:q?.nextItemAt?`다음 아이템 ${new Date(q.nextItemAt).toLocaleString('ko-KR')}`:q?.nextRunAt?`전체 목록 다시 실행 ${new Date(q.nextRunAt).toLocaleString('ko-KR')}`:q?.running?'실행 순서를 기다리는 아이템이 있습니다.':q?.reason || '대기 중인 작업이 없습니다.';
-  $('stop-queue').disabled=!q?.running;$('stop-now').disabled=!accountActive && !q?.running;$('clear-cache').disabled=accountActive || q?.running;$('start').disabled=accountActive || q?.running;$('clear-jobs').disabled=!jobs.length || accountActive || q?.running;
+  $('stop-queue').disabled=!q?.running;$('stop-now').disabled=!accountActive && !q?.running;$('clear-cache').disabled=accountActive || q?.running;updateItemButtons();$('clear-jobs').disabled=!jobs.length || accountActive || q?.running;
   const ids=jobs.map(j=>j.id).join('|');
   if(detailId && !$('job-detail').hidden && $('jobs-list').dataset.ids===ids){
     for(const j of jobs){const slot=[...document.querySelectorAll('[data-detail-for]')].find(el=>el.dataset.detailFor===j.id),card=slot?.closest('.job');if(!card)continue;const badge=card.querySelector('.status');badge.textContent=statusNames[j.status] || j.status;badge.className=`status ${j.status}`;card.querySelector('.job-title').textContent=j.title || j.form.keyword || '새 글';card.querySelector('[data-action="delete"]').disabled=accountActive || q?.running;}
@@ -134,13 +190,16 @@ function renderImageProgress(j){
   const box=$('image-mini'),progress=j.imageProgress;if(!box)return;
   box.hidden=!progress;if(!progress)return;
   const entries=[...(progress.titleImagePath?[{key:'title',label:'대표',slot:'title'}]:[]),...(progress.bodyImages || []).map(image=>({key:'body-'+image.sequence,label:'본문 '+image.sequence,slot:'body',sequence:image.sequence}))];
-  box.querySelector('.image-mini-count').textContent=`완성된 이미지 ${entries.length} / ${progress.expected || 0}장`;
+  if(progress.endingImagePath || j.result?.endingImagePath)entries.push({key:'ending',slot:'ending',label:'마무리'});
+  const expected=Math.max(entries.length,progress.expected || 0);
+  box.querySelector('.image-mini-count').textContent=`완성된 이미지 ${entries.length} / ${expected}장`;
   const list=box.querySelector('.image-mini-list');
   for(const entry of entries){
     if([...list.children].some(child=>child.dataset.imageKey===entry.key))continue;
     const tile=document.createElement('div');tile.className='image-mini-tile';tile.dataset.imageKey=entry.key;
     const img=document.createElement('img');img.alt=entry.label+' 이미지 미리보기';img.width=66;img.height=66;
-    const caption=document.createElement('small');caption.textContent=entry.label;tile.append(img,caption);list.append(tile);
+    const caption=document.createElement('small');caption.textContent=entry.label;tile.append(img,caption);
+    list.insertBefore(tile,list.querySelector('[data-image-key="ending"]'));
     send('next.imageProgress',{id:j.id,slot:entry.slot,sequence:entry.sequence}).then(src=>{if(detailId===j.id && tile.isConnected && src)img.src=src;}).catch(()=>tile.remove());
   }
 }
@@ -164,7 +223,15 @@ async function showJob(id,scroll=true){
   if($('resume-job'))bind('resume-job',async()=>{await rpc('job.resume',{id});await refresh();await showJob(id,false);toast('저장된 작업을 이어갑니다.');});
 
   if(scroll)target.scrollIntoView({behavior:'smooth',block:'start'});
-  if(j.result){const count=1+(j.result.bodyImages || []).length;for(let index=0;index<count;index++){if(index===0 && !j.result.titleImagePath)continue;send('next.image',{id,index}).then(src=>{if(detailId!==id || !src)return;const img=document.createElement('img');img.src=src;img.alt=index===0?'대표 이미지':'본문 이미지 '+index;img.className='preview-image';$('preview-images')?.append(img);}).catch(()=>{});}}
+  if(j.result){
+    const images=['대표 이미지',...(j.result.bodyImages || []).map(i=>'본문 이미지 '+i.sequence)];
+    if(j.result.endingImagePath)images.push('마무리 이미지');
+    images.forEach((label,index)=>{
+      if(index===0 && !j.result.titleImagePath)return;
+      const img=document.createElement('img');img.alt=label;img.className='preview-image';$('preview-images')?.append(img);
+      send('next.image',{id,index}).then(src=>{if(detailId===id && img.isConnected && src)img.src=src;}).catch(()=>img.remove());
+    });
+  }
 }
 function renderArchived(){const a=state?.accounts.find(a=>a.id===$('settings-account').value),rows=(state?.items || []).filter(i=>i.accountId===a?.id&&i.archivedAt);$('archived-items').innerHTML=rows.length?rows.map(i=>`<div class="category-row"><span>${esc(i.category)} · ${esc(i.keyword)}<small>${esc(i.publishPurpose)}</small></span><button class="minus" data-archive-delete="${esc(i.id)}" aria-label="삭제 기록에서 영구 삭제">−</button></div>`).join(''):'<p class="muted">삭제한 아이템이 없습니다.</p>';$('clear-archive').disabled=!rows.length;}
 function renderArchivedAccounts(){const rows=state?.archivedAccounts || [];$('archived-accounts').innerHTML=rows.length?`<hr><b>목록에서 제거한 블로그</b><p>복원하면 기존 Chrome 프로필과 작성 아이템을 다시 사용합니다.</p>${rows.map(a=>`<div class="category-row"><span>${esc(a.platform==='tistory'?'티스토리':'네이버')} · ${esc(a.label || a.blogId)} · ${esc(a.blogId)}</span><button data-account-restore="${esc(a.id)}">복원</button><button class="danger" data-account-purge="${esc(a.id)}">완전 삭제</button></div>`).join('')}`:'';}
@@ -205,14 +272,50 @@ function loadAISettings(p){$('gemini-path').value=p.geminiCmdPath || '';$('gemin
 renderAgentLevels();
 bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('app-update-download',()=>{if(appRelease?.url)return chrome.tabs.create({url:appRelease.url});});bind('reconnect',async()=>{await connect();const result=await send('next.checkUpdate');toast(result==='reloading'?'업데이트된 확장프로그램을 적용합니다.':result==='busy'?'업데이트가 있습니다. 작업을 마친 뒤 다시 연결을 눌러 적용하세요.':'연결 및 확장프로그램 업데이트 확인 완료');});for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
 $('write-account').addEventListener('change',loadAccount);$('category-select').addEventListener('change',loadCategory);$('settings-account').addEventListener('change',loadSettingsAccount);
+for(const type of ['input','change'])$('item-form').addEventListener(type,e=>{
+  if(e.target.id!=='load-item')setItemDirty(true);
+  updateItemButtons();
+});
 $('middle-count').addEventListener('change',()=>{syncItemImages();const count=Number($('middle-count').value);while(itemImages.body.length<count)itemImages.body.push(newImageSlot('generate'));itemImages.body.length=count;renderItemImages();});
-for(const id of ['item-images','middle-images'])$(id).addEventListener('change',async e=>{const row=e.target.closest('[data-image-slot]');if(!row)return;const key=row.dataset.imageSlot;syncItemImages();const slot=key==='title'||key==='ending'?itemImages[key]:itemImages.body[Number(key)];if(e.target.matches('[data-image-file]')){const file=e.target.files[0];if(file){try{if(file.size>8*1024*1024)throw Error('첨부 이미지는 파일당 8MB 이하로 선택하세요.');const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});slot.attachment=await rpc('attachment.upload',{name:file.name,data});}catch(error){toast(error.message,true);}}}renderItemImages();});
+for(const id of ['item-images','middle-images']){
+  $(id).addEventListener('click',e=>{
+    e.target.closest('[data-image-pick]')?.closest('[data-file-wrap]').querySelector('[data-image-file]').click();
+  });
+  $(id).addEventListener('change',async e=>{
+    const row=e.target.closest('[data-image-slot]');if(!row)return;
+    const key=row.dataset.imageSlot;syncItemImages();
+    const slot=imageSlot(key);
+    if(e.target.matches('[data-image-mode]')){
+      row.querySelector('[data-ratio-wrap]').hidden=slot.mode!=='generate';
+      showItemFile(row,slot);
+    }
+    if(!e.target.matches('[data-image-file]'))return;
+    const file=e.target.files[0];if(!file)return;
+    e.target.value='';
+    let preview;
+    uploadingImages.set(slot,file.name);showItemFile(row,slot);updateItemButtons();
+    try{
+      if(file.size>8*1024*1024)throw Error('첨부 이미지는 파일당 8MB 이하로 선택하세요.');
+      const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('이미지를 읽을 수 없습니다.'));reader.readAsDataURL(file);});
+      const saved=await rpc('attachment.upload',{name:file.name,data});
+      slot.attachment=saved;preview=data;
+    }catch(error){
+      if(imageSlot(key)===slot)toast(error.message+(slot.attachment?' 기존 첨부를 유지합니다.':''),true);
+    }finally{
+      uploadingImages.delete(slot);updateItemButtons();
+      if(imageSlot(key)===slot){
+        const current=document.querySelector(`[data-image-slot="${key}"]`);
+        if(current)showItemFile(current,slot,preview);
+      }
+    }
+  });
+}
 $('blog-platform').addEventListener('change',updatePlatformHint);
 $('import-account').addEventListener('change',()=>{$('import-category').value='';libraryRows=[];librarySourceId='';renderImportCategories();loadLibrary().catch(e=>toast(e.message,true));});
 $('import-category').addEventListener('change',renderImportItems);
 $('import-item').addEventListener('change',renderImportArticles);
 $('import-type').addEventListener('change',()=>{$('import-article-fields').hidden=$('import-type').value!=='article';$('import-save').textContent=$('import-type').value==='article'?'일회용 글 복사 아이템 추가':'작성 아이템 추가';});
-bind('import-open',()=>{$('item-form').hidden=true;$('import-panel').hidden=false;renderImportTargetCategories();if($('import-account').value)loadLibrary().catch(e=>toast(e.message,true));$('import-panel').scrollIntoView({behavior:'smooth',block:'start'});});
+bind('import-open',()=>{$('item-form').hidden=true;setItemDirty(false);updateItemButtons();$('import-panel').hidden=false;renderImportTargetCategories();if($('import-account').value)loadLibrary().catch(e=>toast(e.message,true));$('import-panel').scrollIntoView({behavior:'smooth',block:'start'});});
 bind('import-close',()=>{$('import-panel').hidden=true;});
 bind('import-refresh-categories',async()=>{await rpc('account.categories',{id:account().id});await refresh();renderImportTargetCategories();toast('현재 블로그의 카테고리 목록을 불러왔습니다.');});
 bind('import-save',async()=>{const a=account(),sourceAccountId=$('import-account').value,sourceCategory=$('import-category').value,sourceItemId=$('import-item').value,targetCategory=$('import-target-category').value,article=$('import-type').value==='article';if(!sourceAccountId || !sourceCategory || !sourceItemId || !targetCategory || (article && !$('source-article').value))throw Error('출처 블로그·카테고리·아이템'+(article?'·작성된 글':'')+'과 현재 블로그 카테고리를 순서대로 선택하세요.');await rpc(article?'item.importArticle':'item.import',{accountId:a.id,sourceAccountId,sourceCategory,sourceItemId,sourceJobId:article?$('source-article').value:undefined,targetCategory});$('import-panel').hidden=true;await refresh();toast(article?'일회용 글 복사 아이템을 추가했습니다. 목록 실행 시 원고를 그대로 사용합니다.':'다른 블로그의 설정을 새 작성 아이템으로 추가했습니다.');});
@@ -225,33 +328,50 @@ bind('add-note',()=>{syncNotes();if(noteRows.length>=8)throw Error('화자·상�
 $('notes-list').addEventListener('click',e=>{
   const remove=e.target.closest('[data-note-remove]'),attach=e.target.closest('[data-note-attach]'),image=e.target.closest('[data-attachment-remove]');
   if(attach){$('notes-list').querySelector(`[data-note-file="${attach.dataset.noteAttach}"]`)?.click();return;}
-  if(!remove && !image)return;syncNotes();
+  if(!remove && !image)return;setItemDirty(true);syncNotes();
   if(remove && noteRows.length>1)noteRows.splice(Number(remove.dataset.noteRemove),1);
   if(image){const [index,slot]=image.dataset.attachmentRemove.split(':').map(Number);noteRows[index]?.attachments.splice(slot,1);}
   renderNotes();
 });
 $('notes-list').addEventListener('change',async e=>{
   const input=e.target.closest('[data-note-file]');if(!input)return;
-  const index=Number(input.dataset.noteFile);syncNotes();
+  const index=Number(input.dataset.noteFile),note=noteRows[index];syncNotes();
+  if(!note || uploadingNotes.has(note))return;
+  uploadingNotes.add(note);updateItemButtons();
   try{for(const file of input.files){
-    if((noteRows[index]?.attachments.length || 0)>=3 || noteRows.reduce((n,row)=>n+row.attachments.length,0)>=12)throw Error('내용 한 개에 이미지 3개, 아이템 전체에 12개까지 첨부할 수 있습니다.');
+    if(note.attachments.length>=3 || noteRows.reduce((n,row)=>n+row.attachments.length,0)>=12)throw Error('내용 한 개에 이미지 3개, 아이템 전체에 12개까지 첨부할 수 있습니다.');
     if(file.size>8*1024*1024)throw Error('첨부 이미지는 파일당 8MB 이하로 선택하세요.');
     const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});
-    const saved=await rpc('attachment.upload',{name:file.name,data});noteRows[index].attachments.push(saved);
-  }renderNotes();toast('첨부 이미지를 저장했습니다.');}catch(error){renderNotes();toast(error.message,true);}
+    const saved=await rpc('attachment.upload',{name:file.name,data});note.attachments.push(saved);
+  }if(noteRows.includes(note))toast('첨부 이미지를 저장했습니다.');}catch(error){toast(error.message,true);}
+  finally{uploadingNotes.delete(note);if(noteRows.includes(note)){syncNotes();renderNotes();}updateItemButtons();}
 });
-bind('close-item-form',()=>{$('item-form').hidden=true;editingItemId='';});
-bind('save-item',async()=>{await saveItem();toast('작성 아이템을 저장했습니다. 목록에 바로 반영됐습니다.');});
+bind('close-item-form',()=>{$('item-form').hidden=true;editingItemId='';setItemDirty(false);updateItemButtons();});
+$('save-item').addEventListener('click',async()=>{
+  savingItem=true;updateItemButtons();
+  try{
+  const item=await saveItem(),images=item.itemImages;
+  const skipped=[images.title,images.ending,...images.body].filter(s=>s.linkSkipped).length;
+  toast(skipped?`아이템을 저장했습니다. 형식이 잘못된 이미지 링크 ${skipped}개는 제외했습니다.`:'작성 아이템을 저장했습니다. 목록에 바로 반영됐습니다.',Boolean(skipped));
+  }catch(error){toast(error.message,true);}
+  finally{savingItem=false;updateItemButtons();}
+});
 $('load-item').addEventListener('change',()=>{const item=(state.items || []).find(i=>i.id===$('load-item').value&&i.accountId===account().id);if(item)fillItem(item,false);else clearItemForm();});
 $('item-list').addEventListener('click',async e=>{const row=e.target.closest('[data-item]');if(row && !e.target.closest('button')){try{const item=activeItems().find(i=>i.id===row.dataset.item);if(item){await rpc('item.enabled',{id:item.id,accountId:item.accountId,enabled:item.enabled===false});await refresh();}}catch(error){toast(error.message,true);}return;}const edit=e.target.closest('[data-edit]'),remove=e.target.closest('[data-remove]');try{if(edit){const item=activeItems().find(i=>i.id===edit.dataset.edit);if(item){fillItem(item,true);$('item-form').scrollIntoView({behavior:'smooth',block:'start'});}}else if(remove){await rpc('item.remove',{id:remove.dataset.remove});await refresh();toast('아이템을 삭제 기록으로 옮겼습니다. 신규 작성에서 다시 불러올 수 있습니다.');}}catch(error){toast(error.message,true);}});
 $('item-list').addEventListener('dragstart',e=>{const row=e.target.closest('[data-item]');if(!row)return;dragging=true;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',row.dataset.item);row.classList.add('dragging');});
 $('item-list').addEventListener('dragover',e=>{if(e.target.closest('[data-item]'))e.preventDefault();});
 $('item-list').addEventListener('dragend',()=>{dragging=false;renderItems();});
 $('item-list').addEventListener('drop',async e=>{e.preventDefault();const row=e.target.closest('[data-item]');if(!row)return;const source=e.dataTransfer.getData('text/plain'),target=row.dataset.item,ids=activeItems().map(i=>i.id),from=ids.indexOf(source),to=ids.indexOf(target);if(from<0||to<0||from===to)return;ids.splice(from,1);ids.splice(to,0,source);try{await rpc('item.reorder',{accountId:account().id,ids});await refresh();toast('작성 순서를 변경했습니다.');}catch(error){toast(error.message,true);}finally{dragging=false;renderItems();}});
-bind('start',async()=>{
+$('start').addEventListener('click',async()=>{
+  startingQueue=true;updateItemButtons();
+  try{
+  if(itemDirty && !$('item-form').hidden)await saveItem();
+
   if(!state)throw Error('실행 도우미를 먼저 연결하세요.');
   const a=account(),p=preferences();if(!runnableItems().length)throw Error('실행 가능한 아이템이 없습니다. ＋ 신규 작성 또는 ＋ 불러오기로 추가하세요.');await rpc('preferences.save',{accountId:a.id,...p});
   await rpc('queue.start',{accountIds:[a.id],preferences:p});tab('jobs');await refresh();toast(p.repeatMode==='none'?'이 블로그의 모든 아이템을 한 번씩 작성한 뒤 종료합니다.':'이 블로그의 아이템을 순서대로 작성합니다. 중지할 때까지 목록을 반복합니다.');
+  }catch(error){toast(error.message,true);}
+  finally{startingQueue=false;updateItemButtons();}
 });
 bind('stop-now',async()=>{await rpc('queue.stop.now',{accountId:account().id});await refresh();toast('중지 요청을 보냈습니다. 발행 중이었다면 게시 여부를 확인하세요.');});
 bind('clear-cache',async()=>{const result=await rpc('cache.clear',{accountId:account().id});await refresh();toast('실패 작업 '+result.count+'개의 재개 캐시를 초기화했습니다. 보존된 원고와 이미지 파일은 유지됩니다.');});

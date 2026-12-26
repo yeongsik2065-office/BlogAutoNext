@@ -43,6 +43,9 @@ async function generate(store,job,signal){
   }
   const log=(message,level='info',agent='main')=>store.event(job.id,message,level,agent);
   log(`작성 설정 · ${{explain:'설명형',persona:'역할 화자형',fiction:'가상 사례형'}[form.narrativeMode]} · 근거 ${{practical:'실용',standard:'표준',strict:'엄격',source:'원문 중심'}[form.evidenceMode]}`);
+  const slots=[['대표',itemImages.title],...(itemImages.body || []).map((slot,i)=>['본문 '+(i+1),slot]),['마무리',itemImages.ending]];
+  for(const [label,slot] of slots)if(slot?.linkSkipped)log(`${label} 이미지 링크 주소 형식이 잘못되어 링크만 제외했습니다.`,'warn');
+  if(!itemImages.legacyAuto)log(`이미지 설정 · 마무리 ${({attach:'직접 첨부',generate:'AI 생성'})[itemImages.ending?.mode] || '사용 안 함'} · 링크 ${slots.filter(([,slot])=>slot?.url).length}개`);
   const context=createRetrievalContext();
   const directSources=mergeSearchResults(await abortable(fetchExplicitBlogSources(form,log,{context}),signal),[]);
   const history=store.data.history.filter(h=>h.account_id===account.id || (!h.account_id && (account.platform || 'naver')==='naver' && h.blog_id===account.blogId));
@@ -60,7 +63,9 @@ async function generate(store,job,signal){
       const preview=(source,name)=>{try{const file=fs.realpathSync(source),ext=path.extname(file).toLowerCase();if(!['.png','.jpg','.jpeg','.webp'].includes(ext) || fs.statSync(file).size>30*1024*1024)return '';fs.mkdirSync(previewDir,{recursive:true});const target=path.join(previewDir,name+ext);if(file!==target)fs.copyFileSync(file,target);return target;}catch{return '';}};
       const titleImagePath=images.titleImageVerified?preview(images.titleImagePath,'title'):'';
       const bodyImages=(images.bodyImages || []).filter(image=>image.summaryVerified && image.path).map(image=>({sequence:Number(image.sequence),path:preview(image.path,`body-${Number(image.sequence)}`)})).filter(image=>image.path);
-      store.patchJob(job.id,{imageProgress:{expected:(checkpoint.imageOptions.includeTitleImage?1:0)+(checkpoint.writer.bodyImages || []).length,titleImagePath,bodyImages}});
+      const endingImagePath=images.endingImagePath?preview(images.endingImagePath,'ending'):'';
+      const expected=Number(checkpoint.imageOptions.includeTitleImage)+(checkpoint.writer.bodyImages || []).length+Number(Boolean(checkpoint.imageOptions.includeEndingImage));
+      store.patchJob(job.id,{imageProgress:{expected,titleImagePath,bodyImages,endingImagePath}});
     },
     onArticleReady:preview=>{store.patchJob(job.id,{preview});},
     onResearchTitle:r=>{store.patchJob(job.id,{title:r.finalTitle || '',research:r});},
@@ -79,6 +84,7 @@ async function generate(store,job,signal){
   const result=await runCodexGeneration(options,log);signal?.throwIfAborted();
   if(result.status!=='success')throw Object.assign(new Error(result.failureReason || '글 생성 조건을 충족하지 못했습니다.'),{failurePhase:result.failurePhase},result.status==='duplicate_retry'?{code:'NO_NEW_TOPIC'}:{});
   const normalized=normalizeAgentResult({runtimeRoot:store.root,jobDir,topic:result.title,result,includeTitleImage:form.includeTitleImage,maxBodyImages:form.maxBodyImages});
+  if(result.publishable!==false && itemImages.ending && itemImages.ending.mode!=='none' && !result.endingImagePath)throw Error('마무리 이미지가 원고에서 누락되었습니다. 이미지 단계부터 다시 시도하세요.');
   let endingImagePath='';if(result.endingImagePath){const source=path.resolve(result.endingImagePath),ext=path.extname(source).toLowerCase();if(!['.png','.jpg','.jpeg','.webp'].includes(ext) || !fs.existsSync(source))throw Error('마무리 이미지 파일을 확인하지 못했습니다.');const directory=path.join(jobDir,'final-images');fs.mkdirSync(directory,{recursive:true});endingImagePath=path.join(directory,'ending'+ext);if(source!==endingImagePath)fs.copyFileSync(source,endingImagePath);}
   return {...result,...normalized,endingImagePath,publishable:result.publishable!==false && !normalized.imageWarnings?.length};
 }

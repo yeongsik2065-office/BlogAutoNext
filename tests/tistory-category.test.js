@@ -27,7 +27,7 @@ test('a standalone Tistory blog uses its own category and publication route',asy
 test('Tistory publishes images and records that image links were skipped',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'blogauto-tistory-links-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const publisher=require('../vendor/blogauto/src/lib/tistoryPublisher');let sent;
-  t.mock.method(publisher,'checkTistorySession',async()=>({status:'valid'}));
+  t.mock.method(publisher,'checkTistorySession',async()=>({status:'valid',imageSlotsSupported:true}));
   t.mock.method(publisher,'publishToTistory',async options=>{sent=options;return {published:true,url:'https://example.tistory.com/1'};});
   const store=new Store(root),controller=new Controller(store,{snapshot:()=>({})}),account=await controller.run('account.save',{platform:'tistory',blogId:'example'});
   const item=await controller.run('item.save',{accountId:account.id,category:'일반',keyword:'테스트',itemImages:{title:{mode:'generate',url:'https://example.com'},ending:{mode:'generate',url:'tel:01012345678'},body:[{mode:'generate',url:'https://example.org'}]}});
