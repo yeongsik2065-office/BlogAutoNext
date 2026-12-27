@@ -13,6 +13,7 @@ const server=http.createServer(async(req,res)=>{
       if(m.type==='next.local')result={connection:{accountId:'demo',platform:'naver',blogId:'example_blog'}};
       else if(m.type==='next.profileTarget')result={platform:'naver',blogId:'example_blog'};
       else if(m.type==='next.detect')result={platform:'naver',blogId:'example_blog'};
+      else if(m.type==='next.extensionStatus' || m.type==='next.checkUpdate')result='current';
       else if(m.type==='next.connect')result=controller.snapshot();
       else if(m.type==='next.rpc'){
         if(['job.publish','account.open','legacy.import','codex.models','codex.usage'].includes(m.action))throw Error('화면 검증 모드에서는 실행하지 않습니다.');
@@ -26,7 +27,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.url==='/shim.js'){res.setHeader('Content-Type','text/javascript');res.end(shim);return;}
   const pathname=new URL(req.url,'http://localhost').pathname;
   const name=pathname==='/'?'app.html':pathname.slice(1);
-  if(!['app.html','app.css','app.js','help.html'].includes(name)){res.writeHead(404);res.end();return;}
+  if(!['app.html','app.css','app.js','build-id.js','help.html'].includes(name)){res.writeHead(404);res.end();return;}
   let data=fs.readFileSync(path.join(__dirname,'../extension',name),'utf8');
   if(name==='app.html'){data=data.replace('<script src="app.js">','<script src="shim.js"></script><script src="app.js">');if(req.url.includes('narrow'))data=data.replace('</head>','<style>body{max-width:390px;margin:auto}main{padding:24px 18px}[data-page=write],[data-page=settings],#jobs-list{display:block!important}</style></head>');}
   res.setHeader('Content-Type',name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.css')?'text/css':'text/javascript');res.end(data);

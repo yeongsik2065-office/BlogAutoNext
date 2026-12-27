@@ -237,13 +237,53 @@ function renderArchived(){const a=state?.accounts.find(a=>a.id===$('settings-acc
 function renderArchivedAccounts(){const rows=state?.archivedAccounts || [];$('archived-accounts').innerHTML=rows.length?`<hr><b>목록에서 제거한 블로그</b><p>복원하면 기존 Chrome 프로필과 작성 아이템을 다시 사용합니다.</p>${rows.map(a=>`<div class="category-row"><span>${esc(a.platform==='tistory'?'티스토리':'네이버')} · ${esc(a.label || a.blogId)} · ${esc(a.blogId)}</span><button data-account-restore="${esc(a.id)}">복원</button><button class="danger" data-account-purge="${esc(a.id)}">완전 삭제</button></div>`).join('')}`:'';}
 function updatePlatformHint(){const tistory=$('blog-platform').value==='tistory';$('blog-id').placeholder=tistory?'example 또는 example.tistory.com':'example';$('blog-id-hint').textContent=tistory?'티스토리 주소의 앞부분 또는 example.tistory.com을 입력하세요.':'blog.naver.com/ 뒤의 ID입니다.';}
 function loadSettingsAccount(){const a=state.accounts.find(a=>a.id===$('settings-account').value);$('blog-platform').value=a?.platform || 'naver';$('blog-platform').disabled=Boolean(a);$('blog-id').value=a?.blogId || '';$('blog-id').readOnly=Boolean(a);$('blog-label').value=a?.label || '';$('sample-state').textContent=a?.sampleImageHash?'참고 이미지 등록됨 · 스타일 '+(a.imageStylePromptStatus==='ready'?'분석 완료':'다음 생성 때 분석'):'참고 이미지 없음';updatePlatformHint();renderArchived();}
-async function refresh(initial=false){
-  const next=await rpc('snapshot');state=next;local=await send('next.local');$('engine-dot').className='dot online';$('engine-status').textContent='PC 실행 도우미 연결됨';$('setup').hidden=true;$('legacy-card').hidden=!state.legacyAvailable || state.imported;
+let extensionStatus='current',statusRequest=0;
+function renderExtensionNotice(status){
+  const notice=$('extension-update');
+  const pending=status==='pending' || status==='busy';
+  const busy=status==='busy' || state?.active;
+  let message='';
+  if(pending){
+    message=busy?'앱이 업데이트되었습니다. 작업이 끝나면 ‘다시 연결’을 눌러 주세요.':
+      '앱이 업데이트되었습니다. ‘다시 연결’을 눌러 적용하세요.';
+  }else if(status==='development'){
+    message='앱과 개발용 확장 버전이 다릅니다. Chrome에서 설치 폴더의 extension을 등록해 주세요.';
+  }else if(status==='reloading'){
+    message='업데이트를 적용하고 있습니다. 패널이 닫히면 다시 열어 주세요.';
+  }
+  if(notice.textContent!==message)notice.textContent=message;
+  notice.hidden=!message;
+  notice.closest('.connection').dataset.update=pending && !busy?'pending':status==='development'?'development':'';
+}
+function resetExtensionNotice(){
+  ++statusRequest;
+  extensionStatus='current';
+  renderExtensionNotice(extensionStatus);
+}
+async function checkInstalledExtension(){
+  const request=++statusRequest,appVersion=state.version;
+  try{
+    const status=await send('next.extensionStatus',{panelBuild:EXTENSION_BUILD_ID,appVersion});
+    if(request!==statusRequest || appVersion!==state.version)return;
+    extensionStatus=status==='busy'?'pending':status;
+    renderExtensionNotice(status);
+  }catch{
+    // An unavailable update check must not mark a working helper as disconnected.
+    if(request===statusRequest)renderExtensionNotice(extensionStatus);
+  }
+}
+async function refresh(initial=false,reconnected=false){
+  const next=await rpc('snapshot'),versionChanged=state?.version!==next.version;
+  state=next;local=await send('next.local');$('engine-dot').className='dot online';$('engine-status').textContent='PC 실행 도우미 연결됨';$('setup').hidden=true;$('legacy-card').hidden=!state.legacyAvailable || state.imported;
+  $('engine-status').removeAttribute('title');
+  if(versionChanged){appRelease=null;$('app-update').hidden=true;}
+  if(initial || reconnected || versionChanged)await checkInstalledExtension();
+  else renderExtensionNotice(extensionStatus);
   renderAccounts();renderConnection();renderItems();renderImportAccounts();renderImportTargetCategories();renderArchived();renderArchivedAccounts();renderJobs();if(initial)loadPreferences();if(!$('import-panel').hidden && $('import-account').value && Date.now()-libraryRefreshedAt>10000)await loadLibrary().catch(e=>toast(e.message,true));
   if(detailId && $('detail-log')){const j=await rpc('job.get',{id:detailId});if(j && j.status!=='archived'){if($('job-detail').dataset.status!==j.status || $('job-detail').dataset.error!==(j.error || '') || $('job-detail').dataset.resume!==JSON.stringify(j.resume || {}))await showJob(detailId,false);else{ $('detail-route').innerHTML=routeHtml(j);renderImageProgress(j);$('detail-log').innerHTML=jobLogHtml(j.events);}}else{detailId='';$('job-detail').hidden=true;}}
 }
-async function refreshAppRelease(){const release=await send('next.checkAppRelease',{currentVersion:state?.version});appRelease=release;$('app-update').hidden=!release;if(release)$('app-update-version').textContent=`최신 ${release.version} · 현재 ${state.version}`;}
-async function connect(){try{await send('next.connect');profileTarget=await send('next.profileTarget').catch(()=>null);await refresh(true);watchChanges();refreshAppRelease().catch(()=>{});checkCodexAuth().catch(error=>{$('codex-auth-state').textContent=error.message;});if(state.preferences.geminiApiKeyStored)checkGeminiAuth().catch(()=>{});}catch(e){$('engine-dot').className='dot offline';$('engine-status').textContent='실행 도우미 연결 필요';$('setup').hidden=false;$('setup-error').textContent=e.message;}}
+async function refreshAppRelease(){const currentVersion=state?.version,release=await send('next.checkAppRelease',{currentVersion});if(state?.version!==currentVersion)return;appRelease=release;$('app-update').hidden=!release;if(release)$('app-update-version').textContent=`최신 ${release.version} · 현재 ${state.version}`;}
+async function connect(){try{await send('next.connect');profileTarget=await send('next.profileTarget').catch(()=>null);await refresh(true);watchChanges();refreshAppRelease().catch(()=>{});checkCodexAuth().catch(error=>{$('codex-auth-state').textContent=error.message;});if(state.preferences.geminiApiKeyStored)checkGeminiAuth().catch(()=>{});return true;}catch(e){resetExtensionNotice();$('engine-dot').className='dot offline';$('engine-status').textContent='실행 도우미 연결 필요';$('setup').hidden=false;$('setup-error').textContent=e.message;}}
 async function watchChanges(){
   const generation=++watchGeneration;
   let cursor=state?.revision || 0;
@@ -256,8 +296,8 @@ async function watchChanges(){
       if(generation!==watchGeneration)return;
       await new Promise(resolve=>setTimeout(resolve,2000));
       if(generation!==watchGeneration)return;
-      try{await send('next.connect');await refresh();cursor=state.revision || cursor;}
-      catch(recoveryError){$('engine-status').textContent='연결 확인 필요';$('engine-status').title=recoveryError.message;$('engine-dot').className='dot offline';}
+      try{await send('next.connect');await refresh(false,true);cursor=state.revision || cursor;}
+      catch(recoveryError){resetExtensionNotice();$('engine-status').textContent='연결 확인 필요';$('engine-status').title=recoveryError.message;$('engine-dot').className='dot offline';}
     }
   }
 }
@@ -270,7 +310,15 @@ function syncRoleProviders(){for(const role of aiRoles){const provider=$('provid
 function setProviderVerified(provider,result){verifiedProviders[provider]=result?.status==='connected';renderAgentLevels();}
 function loadAISettings(p){$('gemini-path').value=p.geminiCmdPath || '';$('gemini-api-key').placeholder=p.geminiApiKeyStored?'저장된 API 키 사용 중 · 새 키 입력 시 교체':'AI Studio에서 만든 API 키';$('gemini-key-state').textContent=p.geminiApiKeyStored?'API 키가 저장되어 있습니다. 새 키를 입력하면 교체됩니다.':'API 키는 이 화면에서 다시 표시하지 않습니다.';const model=p.geminiModel || 'auto';if(![...$('gemini-model').options].some(o=>o.value===model))$('gemini-model').add(new Option(model,model));$('gemini-model').value=model;renderAgentLevels(false);}
 renderAgentLevels();
-bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('app-update-download',()=>{if(appRelease?.url)return chrome.tabs.create({url:appRelease.url});});bind('reconnect',async()=>{await connect();const result=await send('next.checkUpdate');toast(result==='reloading'?'업데이트된 확장프로그램을 적용합니다.':result==='busy'?'업데이트가 있습니다. 작업을 마친 뒤 다시 연결을 눌러 적용하세요.':'연결 및 확장프로그램 업데이트 확인 완료');});for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
+bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('app-update-download',()=>{if(appRelease?.url)return chrome.tabs.create({url:appRelease.url});});
+bind('reconnect',async()=>{
+  if(!await connect())return;
+  const result=await send('next.checkUpdate',{panelBuild:EXTENSION_BUILD_ID,appVersion:state.version});
+  extensionStatus=result==='busy'?'pending':result;
+  renderExtensionNotice(result);
+  if(result==='current')toast('연결 및 확장프로그램 업데이트 확인 완료');
+});
+for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
 $('write-account').addEventListener('change',loadAccount);$('category-select').addEventListener('change',loadCategory);$('settings-account').addEventListener('change',loadSettingsAccount);
 for(const type of ['input','change'])$('item-form').addEventListener(type,e=>{
   if(e.target.id!=='load-item')setItemDirty(true);

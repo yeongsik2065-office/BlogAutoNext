@@ -29,7 +29,7 @@ async function editorCommand(command, args = {}) {
   // Scrolling or selection can temporarily hide a component. Content integrity
   // must not depend on its current rendering/visibility.
   const bodyText=()=>allParagraphs().map(readText).map(normalize).join('');
-  const waitFor=async predicate=>{let stable=0;for(let n=0;n<100;n++){stable=predicate()?stable+1:0;if(stable>=2)return true;await wait(50);}return false;};
+  const waitFor=async (predicate,attempts=100)=>{let stable=0;for(let n=0;n<attempts;n++){stable=predicate()?stable+1:0;if(stable>=2)return true;await wait(50);}return false;};
   const ensureImageAi=async image=>{
     const id=image.id;
     const current=()=>id ? document.getElementById(id) : image;
@@ -356,28 +356,118 @@ async function editorCommand(command, args = {}) {
     throw new Error('이미지 업로드 완료를 확인하지 못했습니다.');
   }
   if (command === 'imageLink') {
-    const matches=[...document.querySelectorAll('.se-component.se-image, .se-component[data-comp-type="image"]')].filter(image=>image.querySelector('img')?.getAttribute('alt')===args.name);
+    step='image-target';
+    const components=()=>[...document.querySelectorAll('.se-component.se-image, .se-component[data-comp-type="image"]')];
+    const photo=component=>component.querySelector('img.se-image-resource') || component.querySelector('img');
+    const matches=components().filter(c=>args.name && photo(c)?.getAttribute('alt')===args.name);
     if(matches.length!==1)throw new Error('링크를 적용할 이미지를 정확히 찾지 못했습니다.');
-    const image=matches[0];image.scrollIntoView({block:'center'});(image.querySelector('img') || image).click();
-    const toolbar=()=>find('.se-property-toolbar-image button[data-name="image-link"]');
-    if(!await waitFor(toolbar))throw new Error('이미지 링크 버튼을 찾지 못했습니다.');
-    const open=async()=>{const button=toolbar();if(button.getAttribute('aria-expanded')!=='true')button.click();if(!await waitFor(()=>find('.se-property-toolbar-image .se-custom-layer-link-input')))throw new Error('이미지 링크 입력창을 찾지 못했습니다.');};
+    const original=matches[0],id=original.id;
+    // SmartEditor can redraw the photo during selection. The nested module can share the component ID.
+    const current=()=>{
+      const component=id ? components().find(c=>c.id===id) : original.isConnected?original:null;
+      const img=component && photo(component);
+      const name=img?.getAttribute('alt');
+      return img && (!name || name===args.name) ? component : null;
+    };
+    // The representative-image button also carries se-is-selected. Only count the image section.
+    const selected=()=>{
+      const component=current();
+      const section=component?.querySelector('.se-section-image.se-is-selected');
+      return Boolean(section && section.contains(photo(component)) &&
+        !components().some(c=>c!==component && c.querySelector('.se-section-image.se-is-selected')));
+    };
+    const requireSelected=()=>{
+      if(!selected())throw new Error('링크를 설정할 사진의 선택이 변경되었습니다.');
+    };
+    const toolbar=()=>find('.se-property-toolbar-image button[data-name="image-link"]') ||
+      find('.se-property-toolbar-image .se-toolbar-item-link button.se-link-toolbar-button');
+    const selectPhoto=async()=>{
+      step='image-select';
+      for(const useModule of [false,true]){
+        const component=current();
+        if(!component)throw new Error('선택할 이미지가 편집기에서 변경되었습니다.');
+        const img=photo(component);
+        img.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+        await wait(80);
+        const live=current();
+        if(!live)continue;
+        const resource=photo(live);
+        const target=useModule?live.querySelector('.se-module-image'):resource;
+        if(!target)continue;
+        const rect=resource.getBoundingClientRect();
+        if(!rect.width || !rect.height)continue;
+        const position={clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2};
+        const options={...position,bubbles:true,cancelable:true,composed:true,view:window,button:0,detail:1};
+        // A bare img.click() doesn't send the press that selects a SmartEditor component.
+        if(typeof PointerEvent==='function')target.dispatchEvent(new PointerEvent('pointerdown',{...options,pointerType:'mouse',isPrimary:true,pointerId:1,buttons:1}));
+        target.dispatchEvent(new MouseEvent('mousedown',{...options,buttons:1}));
+        if(typeof PointerEvent==='function')target.dispatchEvent(new PointerEvent('pointerup',{...options,pointerType:'mouse',isPrimary:true,pointerId:1,buttons:0}));
+        target.dispatchEvent(new MouseEvent('mouseup',{...options,buttons:0}));
+        target.dispatchEvent(new MouseEvent('click',{...options,buttons:0}));
+        if(await waitFor(selected,20))return;
+      }
+      throw new Error('사진을 찾았지만 두 번 시도해도 대상 사진의 선택을 확인하지 못했습니다.');
+    };
+    const prepare=async()=>{
+      if(!selected())await selectPhoto();
+      step='image-toolbar';
+      if(!await waitFor(()=>{
+        const button=toolbar();
+        return selected() && button && !button.disabled;
+      },40)){
+        requireSelected();
+        throw new Error('사진은 선택됐지만 사진 도구 모음의 링크 버튼이 나타나지 않았습니다.');
+      }
+    };
+    const field=()=>find('.se-property-toolbar-image .se-custom-layer-link-input');
+    const confirmButton=()=>find('.se-property-toolbar-image button.se-custom-layer-link-apply-button');
+    const open=async()=>{
+      await prepare();
+      step='image-link-open';
+      // Discard any open layer left by a previous selection. Only read a freshly opened field.
+      if(toolbar()?.getAttribute('aria-expanded')==='true'){
+        toolbar().click();
+        if(!await waitFor(()=>!field() && toolbar()?.getAttribute('aria-expanded')==='false'))throw new Error('이전 이미지 링크 입력창을 닫지 못했습니다.');
+      }
+      requireSelected();
+      const button=toolbar();
+      if(!button || button.disabled)throw new Error('사진 링크 버튼이 변경되었습니다.');
+      button.click();
+      if(!await waitFor(field))throw new Error('이미지 링크 입력창을 찾지 못했습니다.');
+      requireSelected();
+      return field();
+    };
+    const expected=String(args.url);
+    const sameUrl=actual=>{
+      if(actual===expected)return true;
+      if(/^https?:/i.test(expected)){try{return new URL(actual).href===new URL(expected).href;}catch{}}
+      return false;
+    };
     try{
-      await open();let field=find('.se-property-toolbar-image .se-custom-layer-link-input');
-      const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!setter)throw new Error('이미지 링크 입력을 준비하지 못했습니다.');
-      setter.call(field,String(args.url));field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
-      const confirmButton=()=>find('.se-property-toolbar-image button.se-custom-layer-link-apply-button');
-      if(!await waitFor(()=>field.value===String(args.url) && confirmButton() && !confirmButton().disabled && confirmButton().classList.contains('se-custom-layer-link-apply-button-has-url')))throw new Error('이미지 링크 확인 버튼이 활성화되지 않았습니다.');
+      const input=await open();
+      if(sameUrl(input.value))return {ok:true};
+      step='image-link-input';
+      const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+      if(!setter)throw new Error('이미지 링크 입력을 준비하지 못했습니다.');
+      setter.call(input,expected);
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!await waitFor(()=>{
+        const confirm=confirmButton();
+        return field()?.value===expected && confirm && !confirm.disabled && confirm.classList.contains('se-custom-layer-link-apply-button-has-url');
+      }))throw new Error('이미지 링크 확인 버튼이 활성화되지 않았습니다.');
+      step='image-link-confirm';
+      requireSelected();
       confirmButton().click();
-      if(!await waitFor(()=>toolbar()?.getAttribute('aria-expanded')!=='true'))throw new Error('이미지 링크 저장이 완료되지 않았습니다.');
-      await open();field=find('.se-property-toolbar-image .se-custom-layer-link-input');
-      const actual=field.value,expected=String(args.url);let same=actual===expected;
-      if(!same && /^https?:/i.test(expected)){try{same=new URL(actual).href===new URL(expected).href;}catch{}}
-      if(!same)throw new Error('저장된 이미지 링크가 요청한 주소와 다릅니다.');
+      if(!await waitFor(()=>!field() && toolbar()?.getAttribute('aria-expanded')!=='true'))throw new Error('이미지 링크 저장이 완료되지 않았습니다.');
+      const reopened=await open();
+      step='image-link-verify';
+      requireSelected();
+      if(!sameUrl(reopened.value))throw new Error('저장된 이미지 링크가 요청한 주소와 다릅니다.');
       return {ok:true};
     }finally{
       const button=toolbar();
-      if(button?.getAttribute('aria-expanded')==='true')button.click();
+      if(selected() && button?.getAttribute('aria-expanded')==='true')button.click();
     }
   }
   if (command === 'imageAi') {

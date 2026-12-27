@@ -44,7 +44,8 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       try{return await engineRequest('/ui/rpc',{action:'snapshot'});}
       catch(error){if(!(error instanceof TypeError))throw error;await connectEngine();return engineRequest('/ui/rpc',{action:'snapshot'});}
     }
-    if(message.type==='next.checkUpdate')return checkExtensionUpdate();
+    if(message.type==='next.extensionStatus')return extensionUpdateStatus(message);
+    if(message.type==='next.checkUpdate')return checkExtensionUpdate(message);
     if(message.type==='next.checkAppRelease')return checkAppRelease(message.currentVersion);
     if(message.type==='next.rpc')return engineRequest('/ui/rpc',{action:message.action,args:message.args || {}});
     if(message.type==='next.waitChange')return engineRequest(`/ui/changes?since=${Number(message.since || 0)}`);
@@ -88,11 +89,10 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     throw Error('지원하지 않는 요청입니다.');
   })().then(result=>reply({result}),e=>reply({error:e.message}));return true;
 });
-async function checkExtensionUpdate(){
-  const build=await engineRequest('/ui/extension-build');
-  if(!build || typeof build.id!=='string' || typeof build.active!=='boolean')throw Error('확장프로그램 업데이트 상태를 확인하지 못했습니다.');
-  if(build.id===EXTENSION_BUILD_ID)return 'current';
-  if(build.active || updateReloading)return 'busy';
+async function checkExtensionUpdate(message={}){
+  const status=await extensionUpdateStatus(message);
+  if(status!=='pending')return status;
+  if(updateReloading)return 'busy';
   updateReloading=true;let reloading=false;
   try{
     // The background pump also handles ordinary connection checks; let those
@@ -111,9 +111,21 @@ async function checkExtensionUpdate(){
       const saved={};for(const record of records)saved[`updateRecovery:${record.id}:${record===state.activeTask?'task':'result'}`]=record;
       await chrome.storage.local.set(saved);await chrome.storage.local.remove(['activeTask','pendingResult']);
     }
-    const latest=await engineRequest('/ui/extension-build');if(latest?.active!==false)return 'busy';
+    const latest=await extensionUpdateStatus(message);
+    if(latest!=='pending')return latest;
     reloading=true;setTimeout(()=>chrome.runtime.reload(),250);return 'reloading';
   }finally{if(!reloading)updateReloading=false;}
+}
+// A passive check never touches a queued task or reloads the extension.
+async function extensionUpdateStatus({panelBuild,appVersion}={}){
+  const build=await engineRequest('/ui/extension-build');
+  if(!build?.id || typeof build.id!=='string' || typeof build.active!=='boolean')throw Error('확장프로그램 업데이트 상태를 확인하지 못했습니다.');
+  // An unpacked source checkout has a fixed build ID. Reloading it cannot switch install folders.
+  if(EXTENSION_BUILD_ID==='development' || panelBuild==='development'){
+    return appVersion && appVersion!==chrome.runtime.getManifest().version?'development':'current';
+  }
+  if(build.id===EXTENSION_BUILD_ID && (!panelBuild || panelBuild===build.id))return 'current';
+  return build.active?'busy':'pending';
 }
 // Remove the periodic check created by earlier builds; the connection alarm remains.
 chrome.alarms.clear('extension-update-check');
