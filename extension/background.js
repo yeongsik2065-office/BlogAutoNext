@@ -92,16 +92,16 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 async function checkExtensionUpdate(message={}){
   const status=await extensionUpdateStatus(message);
   if(status!=='pending')return status;
-  if(updateReloading)return 'busy';
+  if(updateReloading)return 'checking';
   updateReloading=true;let reloading=false;
   try{
     // The background pump also handles ordinary connection checks; let those
     // finish without treating them as a writing task or starting another poll.
     for(let i=0;busy && i<120;i++)await new Promise(resolve=>setTimeout(resolve,100));
-    if(busy)return 'busy';
+    if(busy)return 'checking';
     const state=await stored(),records=[state.activeTask,state.pendingResult].filter(Boolean);
     if(records.length){
-      if(!state.connection || records.some(record=>!record.id))return 'busy';
+      if(!state.connection || records.some(record=>!record.id))return 'recovery';
       if(state.pendingResult){try{await api('/result',state.pendingResult);}catch(error){if(error.status!==404)throw error;}}
       for(const id of new Set(records.map(record=>record.id))){
         let task;try{task=await api('/task/status',{id});}catch(error){if(error.status!==404)throw error;task={state:'missing'};}
@@ -113,7 +113,14 @@ async function checkExtensionUpdate(message={}){
     }
     const latest=await extensionUpdateStatus(message);
     if(latest!=='pending')return latest;
-    reloading=true;setTimeout(()=>chrome.runtime.reload(),250);return 'reloading';
+    // Keep the pump paused during reload, but never leave it locked if Chrome keeps this worker alive.
+    reloading=true;
+    setTimeout(()=>{
+      try{chrome.runtime.reload();}
+      catch{updateReloading=false;return;}
+      setTimeout(()=>{updateReloading=false;},3000);
+    },250);
+    return 'reloading';
   }finally{if(!reloading)updateReloading=false;}
 }
 // A passive check never touches a queued task or reloads the extension.
@@ -124,7 +131,8 @@ async function extensionUpdateStatus({panelBuild,appVersion}={}){
   if(EXTENSION_BUILD_ID==='development' || panelBuild==='development'){
     return appVersion && appVersion!==chrome.runtime.getManifest().version?'development':'current';
   }
-  if(build.id===EXTENSION_BUILD_ID && (!panelBuild || panelBuild===build.id))return 'current';
+  const manifestMatches=!appVersion || chrome.runtime.getManifest().version===appVersion;
+  if(manifestMatches && build.id===EXTENSION_BUILD_ID && (!panelBuild || panelBuild===build.id))return 'current';
   return build.active?'busy':'pending';
 }
 // Remove the periodic check created by earlier builds; the connection alarm remains.

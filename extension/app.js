@@ -237,7 +237,55 @@ function renderArchived(){const a=state?.accounts.find(a=>a.id===$('settings-acc
 function renderArchivedAccounts(){const rows=state?.archivedAccounts || [];$('archived-accounts').innerHTML=rows.length?`<hr><b>목록에서 제거한 블로그</b><p>복원하면 기존 Chrome 프로필과 작성 아이템을 다시 사용합니다.</p>${rows.map(a=>`<div class="category-row"><span>${esc(a.platform==='tistory'?'티스토리':'네이버')} · ${esc(a.label || a.blogId)} · ${esc(a.blogId)}</span><button data-account-restore="${esc(a.id)}">복원</button><button class="danger" data-account-purge="${esc(a.id)}">완전 삭제</button></div>`).join('')}`:'';}
 function updatePlatformHint(){const tistory=$('blog-platform').value==='tistory';$('blog-id').placeholder=tistory?'example 또는 example.tistory.com':'example';$('blog-id-hint').textContent=tistory?'티스토리 주소의 앞부분 또는 example.tistory.com을 입력하세요.':'blog.naver.com/ 뒤의 ID입니다.';}
 function loadSettingsAccount(){const a=state.accounts.find(a=>a.id===$('settings-account').value);$('blog-platform').value=a?.platform || 'naver';$('blog-platform').disabled=Boolean(a);$('blog-id').value=a?.blogId || '';$('blog-id').readOnly=Boolean(a);$('blog-label').value=a?.label || '';$('sample-state').textContent=a?.sampleImageHash?'참고 이미지 등록됨 · 스타일 '+(a.imageStylePromptStatus==='ready'?'분석 완료':'다음 생성 때 분석'):'참고 이미지 없음';updatePlatformHint();renderArchived();}
-let extensionStatus='current',statusRequest=0;
+let extensionStatus='current',statusRequest=0,reloadTimeout;
+function hasOldManifest(snapshot){
+  return EXTENSION_BUILD_ID!=='development' && Boolean(snapshot?.version) &&
+    chrome.runtime.getManifest().version!==snapshot.version;
+}
+function setUpdateNotice(status){
+  extensionStatus=status==='busy'?'pending':status;
+  renderExtensionNotice(status);
+}
+// A newly opened panel can run newer files than Chrome's registered worker.
+// Old workers returned "busy" for both an update lock and real authoring work.
+async function retryPanelReload(){
+  const snapshot=await rpc('snapshot');
+  if(snapshot?.active===true)return 'busy';
+  if(snapshot?.active!==false || !Array.isArray(snapshot.accounts) ||
+      snapshot.accounts.some(account=>account.connection?.busy!==false))return 'checking';
+  const {activeTask,pendingResult}=await chrome.storage.local.get(['activeTask','pendingResult']);
+  if(activeTask || pendingResult)return 'recovery';
+  if(itemDirty || savingItem || startingQueue || uploadsPending())return 'unsaved';
+  chrome.runtime.reload();
+  return 'reloading';
+}
+async function applyExtensionUpdate(){
+  clearTimeout(reloadTimeout);
+  ++statusRequest;
+  if(extensionStatus==='pending' && (itemDirty || savingItem || startingQueue || uploadsPending())){
+    setUpdateNotice('unsaved');return;
+  }
+  let result=await send('next.checkUpdate',{panelBuild:EXTENSION_BUILD_ID,appVersion:state.version});
+  const oldManifest=hasOldManifest(state);
+  let retried=false;
+  if(oldManifest && (result==='current' || (result==='busy' && !state.active))){
+    retried=true;
+    result=await retryPanelReload().catch(()=>'manual');
+  }
+  setUpdateNotice(result);
+  if(result==='current')toast('연결 및 확장프로그램 업데이트 확인 완료');
+  if(result!=='reloading')return;
+  // Successful reload destroys the panel and cancels its timer. Retry only once on a surviving panel.
+  reloadTimeout=setTimeout(async()=>{
+    if(extensionStatus!=='reloading')return;
+    if(retried || !oldManifest){setUpdateNotice('manual');return;}
+    const fallback=await retryPanelReload().catch(()=>'manual');
+    setUpdateNotice(fallback);
+    if(fallback==='reloading')reloadTimeout=setTimeout(()=>{
+      if(extensionStatus==='reloading')setUpdateNotice('manual');
+    },3500);
+  },3500);
+}
 function renderExtensionNotice(status){
   const notice=$('extension-update');
   const pending=status==='pending' || status==='busy';
@@ -246,6 +294,14 @@ function renderExtensionNotice(status){
   if(pending){
     message=busy?'앱이 업데이트되었습니다. 작업이 끝나면 ‘다시 연결’을 눌러 주세요.':
       '앱이 업데이트되었습니다. ‘다시 연결’을 눌러 적용하세요.';
+  }else if(status==='checking'){
+    message='확장 프로그램이 연결 상태를 확인 중입니다. 잠시 후 ‘다시 연결’을 눌러 주세요.';
+  }else if(status==='recovery'){
+    message='처리할 작업 기록이 남아 있습니다. 작업 현황과 블로그 연결을 확인한 뒤 다시 연결해 주세요.';
+  }else if(status==='unsaved'){
+    message='작성 중인 설정을 저장한 뒤 ‘다시 연결’을 눌러 주세요.';
+  }else if(status==='manual'){
+    message='자동 적용이 완료되지 않았습니다. 작업을 마친 뒤 Chrome 확장 프로그램 관리에서 BlogAuto Next의 새로고침(↻)을 눌러 주세요.';
   }else if(status==='development'){
     message='앱과 개발용 확장 버전이 다릅니다. Chrome에서 설치 폴더의 extension을 등록해 주세요.';
   }else if(status==='reloading'){
@@ -265,11 +321,10 @@ async function checkInstalledExtension(){
   try{
     const status=await send('next.extensionStatus',{panelBuild:EXTENSION_BUILD_ID,appVersion});
     if(request!==statusRequest || appVersion!==state.version)return;
-    extensionStatus=status==='busy'?'pending':status;
-    renderExtensionNotice(status);
+    setUpdateNotice(status==='current' && hasOldManifest(state)?'pending':status);
   }catch{
-    // An unavailable update check must not mark a working helper as disconnected.
-    if(request===statusRequest)renderExtensionNotice(extensionStatus);
+    // A pre-notice worker may not recognize next.extensionStatus yet.
+    if(request===statusRequest)setUpdateNotice(hasOldManifest(state)?'pending':extensionStatus);
   }
 }
 async function refresh(initial=false,reconnected=false){
@@ -313,10 +368,7 @@ renderAgentLevels();
 bind('wide',()=>chrome.tabs.create({url:chrome.runtime.getURL('app.html')}));bind('app-update-download',()=>{if(appRelease?.url)return chrome.tabs.create({url:appRelease.url});});
 bind('reconnect',async()=>{
   if(!await connect())return;
-  const result=await send('next.checkUpdate',{panelBuild:EXTENSION_BUILD_ID,appVersion:state.version});
-  extensionStatus=result==='busy'?'pending':result;
-  renderExtensionNotice(result);
-  if(result==='current')toast('연결 및 확장프로그램 업데이트 확인 완료');
+  await applyExtensionUpdate();
 });
 for(const id of ['help','about'])bind(id,()=>chrome.tabs.create({url:chrome.runtime.getURL('help.html')}));
 $('write-account').addEventListener('change',loadAccount);$('category-select').addEventListener('change',loadCategory);$('settings-account').addEventListener('change',loadSettingsAccount);
